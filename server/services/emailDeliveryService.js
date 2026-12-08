@@ -143,3 +143,148 @@ export function buildInvoiceEmailContent({ invoice, appUrl = '', websiteUrl = ''
   ].filter(Boolean).join('\n');
 
   return { subject, html, text };
+}
+
+async function attemptSend({ recipient, subject, html, text, attachments = [], transportOverride = null }) {
+  const transporter = transportOverride || getTransporter();
+  const from = getFormattedFromHeader(process.env.EMAIL_FROM);
+
+  if (transporter && (transportOverride || process.env.NODE_ENV !== 'test')) {
+    const info = await transporter.sendMail({
+      from,
+      to: recipient,
+      subject,
+      html,
+      text,
+      attachments
+    });
+    return { ok: true, mode: 'smtp', messageId: info?.messageId || `msg-${randomUUID()}` };
+  }
+
+  return { ok: true, mode: 'dev-simulated', messageId: `dev-${randomUUID()}` };
+}
+
+async function dispatchAndRecordInvoiceEmail({
+  accountId,
+  recipient,
+  invoice,
+  pdfBuffer,
+  templateType,
+  transportOverride = null,
+  env = process.env
+}) {
+  const billingCfg = getBillingConfig(env);
+  const { subject, html, text } = buildInvoiceEmailContent({
+    invoice,
+    appUrl: billingCfg.appUrl,
+    websiteUrl: billingCfg.invoice.websiteUrl,
+    supportEmail: billingCfg.invoice.supportEmail,
+    production: billingCfg.production
+  });
+
+  const pdfData = pdfBuffer || (await loadOrRenderInvoicePdf(invoice, billingCfg.invoice.storageDir));
+  const safeFileName = `${String(invoice.invoiceNumber || 'codelens-invoice').replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`;
+
+  const log = await saasStore.createEmailDeliveryLog({
+    accountId,
+    recipient,
+    templateType,
+    relatedEntityId: invoice.invoiceNumber,
+    status: 'queued',
+    attempts: 0,
+    maxAttempts: 4,
+    payloadMeta: {
+      invoiceNumber: invoice.invoiceNumber,
+      orderId: invoice.orderId,
+      subject
+    }
+  });
+
+  try {
+    const res = await attemptSend({
+      recipient,
+      subject,
+      html,
+      text,
+      attachments: [
+        {
+          filename: safeFileName,
+          content: pdfData,
+          contentType: 'application/pdf'
+        }
+      ],
+      transportOverride
+    });
+
+    const sentAt = new Date();
+    const updated = await saasStore.updateEmailDeliveryLog(log.logId, {
+      status: 'sent',
+      attempts: 1,
+      messageId: res.messageId,
+      mode: res.mode,
+      lastError: null,
+      nextRetryAt: null
+    });
+    await saasStore.updateInvoiceEmailStatus(invoice.invoiceNumber, {
+      emailDeliveryStatus: 'sent',
+      emailSentAt: sentAt,
+      lastEmailError: null
+    });
+    return { sent: true, mode: res.mode, log: updated, emailSentAt: sentAt.toISOString() };
+  } catch (err) {
+    const nextRetryAt = new Date(Date.now() + RETRY_DELAYS_MS[0]);
+    const updated = await saasStore.updateEmailDeliveryLog(log.logId, {
+      status: 'retrying',
+      attempts: 1,
+      lastError: err.message,
+      nextRetryAt
+    });
+    await saasStore.updateInvoiceEmailStatus(invoice.invoiceNumber, {
+      emailDeliveryStatus: 'retrying',
+      lastEmailError: err.message
+    });
+    return { sent: false, error: err.message, log: updated };
+  }
+}
+
+/**
+ * Dispatches payment confirmation & invoice email with persistent EmailDeliveryLog and deduplication.
+ */
+export async function sendInvoiceConfirmationEmail({
+  account,
+  invoice,
+  pdfBuffer = null,
+  transportOverride = null,
+  env = process.env
+}) {
+  if (!invoice || !ALLOWED_SEND_STATUSES.has(invoice.status)) {
+    return { skipped: true, reason: 'Invoice is not verified/paid.' };
+  }
+
+  const recipient = account?.email || invoice?.buyerSnapshot?.email;
+  if (!recipient) {
+    await saasStore.updateInvoiceEmailStatus(invoice.invoiceNumber, {
+      emailDeliveryStatus: 'skipped',
+      lastEmailError: 'No verified recipient email on account.'
+    });
+    return { skipped: true, reason: 'No verified recipient email on account.' };
+  }
+
+  // Prevent duplicate confirmation emails if already sent for this invoice
+  const existingLogs = await saasStore.listEmailDeliveryLogs({ accountId: account?._id || invoice.accountId, limit: 30 });
+  const alreadySent = existingLogs.find(
+    l => l.templateType === 'invoice_confirmation' && l.relatedEntityId === invoice.invoiceNumber && l.status === 'sent'
+  );
+  if (alreadySent) {
+    return { skipped: true, deduplicated: true, reason: 'already_sent', log: alreadySent };
+  }
+
+  return dispatchAndRecordInvoiceEmail({
+    accountId: account?._id || invoice.accountId,
+    recipient,
+    invoice,
+    pdfBuffer,
+    templateType: 'invoice_confirmation',
+    transportOverride,
+    env
+  });
