@@ -50,24 +50,14 @@ Authentication, Email OTP verification, Password Recovery, and OAuth flows are f
 
 Set `JUDGE0_URL` to a trusted Judge0-compatible API base URL. Set `JUDGE0_API_KEY` if required by that provider. For RapidAPI, also set `JUDGE0_AUTH_HEADER=X-RapidAPI-Key` and `JUDGE0_API_HOST` (otherwise the auth header defaults to `X-Auth-Token`). Restart the API. Requests are authenticated, rate limited, limited to 30 KB source and 10 KB stdin, have bounded provider-request timeouts, and the server polls asynchronous submissions for at most 18 seconds. The execution API is `POST /api/v1/execution` with `{ "source": "...", "language": "python|java|javascript|cpp", "stdin": "" }`. Provider limitations, unsupported tracing, and unconfigured state are reported explicitly. Use a managed, isolated Judge0 deployment with its own network and resource policies; do not point to an untrusted endpoint. The application does not default to a public execution service: configure one you trust before sending code to it.
 
-## Subscription setup
+## Subscription setup (Razorpay INR Checkout)
 
-### Local demo (already enabled)
+### Local / Test Mode setup
 
-With no Stripe key and `DEMO_BILLING=true`, Plans & billing offers **Explore Pro · demo**. A confirmation explains that **no card is collected and no payment is processed**. Demo Pro unlocks server-side limits and can be cancelled immediately. Demo billing is disabled in production.
-
-### Stripe test or live subscriptions
-
-1. In Stripe, create a Pro product with recurring USD prices:
-   - **$12/month**.
-   - **$96/year** (displayed as $8/month billed annually).
+1. Create a Razorpay Test Mode API key pair (`rzp_test_...`) and configure a webhook secret in the Razorpay Dashboard.
 2. Configure `.env`:
 
 ```dotenv
-STRIPE_SECRET_KEY=sk_test_...
-STRIPE_PRO_MONTHLY_PRICE_ID=price_...
-STRIPE_PRO_YEARLY_PRICE_ID=price_...
-STRIPE_WEBHOOK_SECRET=whsec_...
 DEMO_BILLING=false
 ```
 
