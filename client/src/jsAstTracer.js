@@ -151,3 +151,157 @@ function makeIndentSplices(code, ast) {
   }
 
   const rootScope = new Set();
+  for (const stmt of ast.body) {
+    if (stmt.type === 'FunctionDeclaration' && stmt.id?.name) {
+      fnStack.push(stmt.id.name);
+      visitStatement(stmt, rootScope);
+      fnStack.pop();
+    } else {
+      visitStatement(stmt, rootScope);
+    }
+  }
+
+  patches.sort((a, b) => b.start - a.start || b.end - a.end);
+  let instrumented = code;
+  for (const p of patches) {
+    instrumented = instrumented.slice(0, p.start) + p.text + instrumented.slice(p.end);
+  }
+  return instrumented;
+}
+
+export function traceWithJsAst(code, { maxSteps = 800 } = {}) {
+  const ast = acorn.parse(code, { ecmaVersion: 2024, sourceType: 'script', locations: true });
+  const instrumentedCode = makeIndentSplices(code, ast);
+
+  const steps = [];
+  const stdoutLogs = [];
+  const stderrLogs = [];
+  const heapRegistry = {
+    counter: 0,
+    refMap: new WeakMap(),
+    objects: new Map(),
+    allocations: []
+  };
+  const callStack = [{ name: 'main', args: {}, locals: {}, line: 1, status: 'active' }];
+  let abortedForStepLimit = false;
+
+  const customConsole = {
+    log: (...args) => stdoutLogs.push(args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ')),
+    error: (...args) => stderrLogs.push(args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ')),
+    warn: (...args) => stdoutLogs.push('[warn] ' + args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ')),
+    info: (...args) => stdoutLogs.push(args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '))
+  };
+
+  const captureSnapshot = (line, type, statement, varsObj, retVal = undefined) => {
+    if (steps.length >= maxSteps) {
+      abortedForStepLimit = true;
+      throw Object.assign(new Error(`Trace step cap (${maxSteps}) reached.`), { __clLimit: true });
+    }
+    const serializedVars = {};
+    for (const [k, v] of Object.entries(varsObj || {})) {
+      serializedVars[k] = serializeSafe(v, heapRegistry);
+    }
+    if (callStack.length > 0) {
+      callStack[callStack.length - 1].locals = serializedVars;
+      callStack[callStack.length - 1].line = line;
+    }
+
+    const framesSnapshot = callStack.map((fr, idx) => ({
+      name: fr.name,
+      args: fr.args,
+      locals: fr.locals,
+      line: fr.line,
+      status: idx === callStack.length - 1 ? (type === 'method_exit' ? 'returning' : 'active') : 'waiting',
+      ...(idx === callStack.length - 1 && type === 'method_exit' ? { returnValue: retVal } : {})
+    }));
+
+    const callLabels = framesSnapshot.map(fr => {
+      const argEntries = Object.entries(fr.args || {});
+      return argEntries.length
+        ? `${fr.name}(${argEntries.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')})`
+        : `${fr.name}()`;
+    });
+
+    const heapObjects = Array.from(heapRegistry.objects.values());
+
+    // Bind main array variable as visual array data structure if present so Stepper & Algorithm tab stay synchronized
+    const primaryArrEntry = Object.entries(serializedVars).find(([, v]) => Array.isArray(v));
+
+    steps.push({
+      step: steps.length + 1,
+      line,
+      sourceLine: line,
+      type,
+      statement,
+      functionName: callStack.at(-1)?.name || 'main',
+      variables: serializedVars,
+      ...(primaryArrEntry
+        ? {
+            dataStructureId: primaryArrEntry[0],
+            dataStructureType: 'vector',
+            stateSnapshot: JSON.parse(JSON.stringify(primaryArrEntry[1])),
+            operation: type
+          }
+        : {}),
+      output: stdoutLogs.join('\n'),
+      callStack: callLabels,
+      stackFrames: framesSnapshot,
+      stackAccuracy: 'ast_runtime_instrumentation',
+      memory: {
+        model: 'js_managed_logical_heap',
+        accuracy: 'logical_reference_ids',
+        heapObjects,
+        recentAllocations: heapRegistry.allocations.slice(-6)
+      },
+      description:
+        type === 'method_enter'
+          ? `Entered ${callStack.at(-1)?.name} at line ${line}`
+          : type === 'method_exit'
+            ? `Returned ${JSON.stringify(retVal)} from ${callStack.at(-1)?.name}`
+            : `Line ${line}: ${statement}`
+    });
+  };
+
+  const __clEnter = (name, line, args) => {
+    const safeArgs = {};
+    for (const [k, v] of Object.entries(args || {})) {
+      safeArgs[k] = serializeSafe(v, heapRegistry);
+    }
+    callStack.push({ name, args: safeArgs, locals: safeArgs, line, status: 'active' });
+    captureSnapshot(line, 'method_enter', `${name}(...)`, safeArgs);
+  };
+
+  const __clReturn = (name, line, val) => {
+    const safeVal = serializeSafe(val, heapRegistry);
+    captureSnapshot(line, 'method_exit', `return ${JSON.stringify(safeVal)}`, callStack.at(-1)?.locals || {}, safeVal);
+    return val;
+  };
+
+  const __clExit = () => {
+    if (callStack.length > 1) callStack.pop();
+  };
+
+  const __clStep = (line, type, stmt, getVars) => {
+    let vars = {};
+    try {
+      vars = getVars();
+    } catch {}
+    captureSnapshot(line, type, stmt, vars);
+  };
+
+  try {
+    const runner = new Function('console', '__clEnter', '__clReturn', '__clExit', '__clStep', instrumentedCode);
+    runner(customConsole, __clEnter, __clReturn, __clExit, __clStep);
+  } catch (err) {
+    if (!err?.__clLimit) {
+      throw err;
+    }
+  }
+
+  return {
+    steps,
+    stdout: stdoutLogs.join('\n'),
+    stderr: stderrLogs.join('\n'),
+    truncated: abortedForStepLimit
+  };
+}
