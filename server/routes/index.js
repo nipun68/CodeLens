@@ -7,6 +7,7 @@ import executionRoutes from './executionRoutes.js';
 import { createAnalyzeRouter } from './analyzeRoutes.js';
 import { createBillingRouter } from './billingRoutes.js';
 import { createAiRouter } from './aiRoutes.js';
+import interviewRoutes from './interviewRoutes.js';
 import { getSentEmailLog } from '../email.js';
 import {
   secret,
@@ -59,6 +60,7 @@ export const createApiRouter = ({
 
   // Azure AI Foundry, XYZ Help Bot, AI Mentor, Career Goal Mode & Entitlements
   router.use(createAiRouter());
+  router.use('/interviews', interviewRoutes);
 
   // Test helpers (only mounted in test environment)
   if (process.env.NODE_ENV === 'test') {

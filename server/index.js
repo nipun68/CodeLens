@@ -53,6 +53,12 @@ if (production && billingConfig.razorpay.enabled && process.env.RAZORPAY_FAIL_FA
 
 const app = express();
 app.disable('x-powered-by');
+if (process.env.TRUST_PROXY !== undefined && process.env.TRUST_PROXY !== '') {
+  const raw = process.env.TRUST_PROXY.trim().toLowerCase();
+  app.set('trust proxy', raw === 'true' ? 1 : raw === 'false' ? 0 : Number.isInteger(Number(raw)) ? Number(raw) : process.env.TRUST_PROXY);
+} else if (production) {
+  app.set('trust proxy', 1);
+}
 
 // Security headers (Helmet)
 app.use(helmetMiddleware);
