@@ -46,7 +46,17 @@ export const PasswordReset = mongoose.model('PasswordReset', passwordResetSchema
 let local = {
   accounts: {},
   otps: {},
-  passwordResets: {}
+  passwordResets: {},
+  subscriptions: {},
+  subscriptionPlans: {},
+  subscriptionOrders: {},
+  paymentTransactions: {},
+  webhookEvents: {},
+  aiUsage: {},
+  aiConversations: {},
+  invoiceRecords: {},
+  emailDeliveryLogs: {},
+  learningGoals: {}
 };
 let file;
 let queue = Promise.resolve();
@@ -59,7 +69,11 @@ export function isMongoConnected() {
 export async function connectStore() {
   if (process.env.MONGODB_URI) {
     try {
-      await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+      const timeoutMs = process.env.NODE_ENV === 'production' ? 15000 : 4000;
+      await mongoose.connect(process.env.MONGODB_URI, {
+        serverSelectionTimeoutMS: timeoutMs,
+        dbName: 'codelens'
+      });
       mongo = true;
       return 'MongoDB (Connected)';
     } catch (err) {
@@ -79,6 +93,16 @@ export async function connectStore() {
     local.accounts = raw.accounts || {};
     local.otps = raw.otps || {};
     local.passwordResets = raw.passwordResets || {};
+    local.subscriptions = raw.subscriptions || {};
+    local.subscriptionPlans = raw.subscriptionPlans || {};
+    local.subscriptionOrders = raw.subscriptionOrders || {};
+    local.paymentTransactions = raw.paymentTransactions || {};
+    local.webhookEvents = raw.webhookEvents || {};
+    local.aiUsage = raw.aiUsage || {};
+    local.aiConversations = raw.aiConversations || {};
+    local.invoiceRecords = raw.invoiceRecords || {};
+    local.emailDeliveryLogs = raw.emailDeliveryLogs || {};
+    local.learningGoals = raw.learningGoals || {};
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
