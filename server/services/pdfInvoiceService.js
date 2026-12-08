@@ -273,3 +273,141 @@ export function renderInvoicePdfBuffer(invoice) {
       curLeftY += bEmailH + 2;
 
       if (buyerAddress) {
+        const bAddrH = doc.heightOfString(buyerAddress, { width: colW - 22 });
+        doc.fillColor(PALETTE.muted).text(buyerAddress, leftCardX + 11, curLeftY, { width: colW - 22 });
+        curLeftY += bAddrH + 2;
+      }
+      if (tax.placeOfSupply && isTaxInvoice) {
+        doc.fillColor(PALETTE.muted).text(`Place of Supply: ${truncateText(tax.placeOfSupply, 36)}`, leftCardX + 11, curLeftY, { width: colW - 22, lineBreak: false });
+        curLeftY += 12;
+      }
+      if (buyerGstin) {
+        doc.fillColor(PALETTE.slate).text(`Customer GSTIN: ${buyerGstin}`, leftCardX + 11, curLeftY, { width: colW - 22, lineBreak: false });
+      }
+
+      // Render right card content
+      let curRightY = cardsTop + 9;
+      doc.fillColor(PALETTE.muted).font('Helvetica-Bold').fontSize(7.5)
+        .text('PAYMENT DETAILS', rightCardX + 11, curRightY, { width: colW - 22, lineBreak: false });
+      curRightY += 12;
+
+      for (const [k, v] of paymentInfoRows) {
+        doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
+          .text(k, rightCardX + 11, curRightY, { width: 64, lineBreak: false });
+        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8)
+          .text(v, rightCardX + 78, curRightY, { width: colW - 89, align: 'right', lineBreak: false });
+        curRightY += 13;
+      }
+
+      // 4. Line Items Table
+      let tableY = cardsTop + cardH + 14;
+      const drawTableHeader = (yPos) => {
+        doc.roundedRect(marginX, yPos, contentW, 22, 4).fill(PALETTE.navy);
+        doc.fillColor(PALETTE.white).font('Helvetica-Bold').fontSize(7.8);
+        doc.text('DESCRIPTION', marginX + 10, yPos + 7, { width: 215, lineBreak: false });
+        doc.text('PLAN / CYCLE', marginX + 230, yPos + 7, { width: 95, lineBreak: false });
+        doc.text(isTaxInvoice ? 'SAC' : 'UNIT', marginX + 330, yPos + 7, { width: 52, lineBreak: false });
+        doc.text('QTY', marginX + 385, yPos + 7, { width: 35, align: 'right', lineBreak: false });
+        doc.text('AMOUNT', rightEdge - 105, yPos + 7, { width: 95, align: 'right', lineBreak: false });
+        return yPos + 22;
+      };
+
+      let rowY = drawTableHeader(tableY);
+      const items = Array.isArray(invoice.lineItems) && invoice.lineItems.length > 0
+        ? invoice.lineItems
+        : [{
+          description: `${invoice.planSnapshot?.name || 'CodeLens Subscription'} (${invoice.planSnapshot?.interval || 'monthly'})`,
+          planName: invoice.planSnapshot?.name || 'CodeLens Plan',
+          quantity: 1,
+          amountMinor: invoice.subtotalMinor ?? invoice.totalMinor
+        }];
+
+      const planLabel = `${truncateText(invoice.planSnapshot?.name || 'CodeLens Plan', 22)} (${cleanText(invoice.planSnapshot?.interval || 'monthly')})`;
+
+      items.forEach((item, idx) => {
+        const desc = truncateText(item.description || 'Subscription Charge', 130);
+        doc.font('Helvetica').fontSize(8.6);
+        const descH = doc.heightOfString(desc, { width: 212 });
+        const rowH = Math.max(26, descH + 12);
+
+        // Only paginate if many items actually approach the bottom margin
+        if (rowY + rowH > safeContentBottomY - 190) {
+          doc.addPage();
+          doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+          rowY = drawTableHeader(marginTop + 6);
+        }
+
+        if (idx % 2 === 1) {
+          doc.rect(marginX, rowY, contentW, rowH).fill(PALETTE.surface);
+        }
+        doc.moveTo(marginX, rowY + rowH).lineTo(rightEdge, rowY + rowH).lineWidth(0.5).stroke(PALETTE.border);
+
+        const textTop = rowY + 7;
+        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.6)
+          .text(desc, marginX + 10, textTop, { width: 212 });
+        doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8.2)
+          .text(item.planName ? truncateText(`${item.planName}`, 28) : planLabel, marginX + 230, textTop, { width: 95, lineBreak: false });
+        doc.text(item.sacCode || (isTaxInvoice ? (tax.sacCode || '998314') : 'Sub'), marginX + 330, textTop, { width: 52, lineBreak: false });
+        doc.text(String(item.quantity ?? 1), marginX + 385, textTop, { width: 35, align: 'right', lineBreak: false });
+        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.6)
+          .text(formatPdfMoney(item.amountMinor, currency), rightEdge - 105, textTop, { width: 95, align: 'right', lineBreak: false });
+
+        rowY += rowH;
+      });
+
+      // 5. Totals + Tax & Jurisdiction Summary section
+      let summaryTop = rowY + 14;
+
+      // Build financial summary rows dynamically
+      const totalRows = [];
+      const grossSubtotal = invoice.subtotalMinor ?? tax.grossSubtotalMinor ?? tax.subtotalMinor ?? invoice.totalMinor;
+      const discountMinor = invoice.discountMinor ?? tax.discountMinor ?? 0;
+      const taxableMinor = invoice.taxableMinor ?? tax.taxableMinor ?? (grossSubtotal - discountMinor);
+
+      totalRows.push({ label: 'Subtotal', value: formatPdfMoney(grossSubtotal, currency) });
+      if (discountMinor > 0) {
+        totalRows.push({ label: 'Discount', value: `-${formatPdfMoney(discountMinor, currency)}` });
+        totalRows.push({ label: 'Taxable Value', value: formatPdfMoney(taxableMinor, currency) });
+      }
+      if (tax.taxApplied && !isCreditNote) {
+        if (tax.regime === 'CGST_SGST') {
+          totalRows.push({ label: `CGST (${tax.cgstRate}%)`, value: formatPdfMoney(tax.cgstMinor, currency) });
+          totalRows.push({ label: `SGST (${tax.sgstRate}%)`, value: formatPdfMoney(tax.sgstMinor, currency) });
+        } else if (tax.regime === 'IGST') {
+          totalRows.push({ label: `IGST (${tax.igstRate}%)`, value: formatPdfMoney(tax.igstMinor, currency) });
+        } else {
+          totalRows.push({ label: `Tax (${tax.ratePercent || 0}%)`, value: formatPdfMoney(tax.totalTaxMinor, currency) });
+        }
+        if ((tax.cessMinor || 0) > 0) {
+          totalRows.push({ label: `Cess (${tax.cessPercent}%)`, value: formatPdfMoney(tax.cessMinor, currency) });
+        }
+        totalRows.push({ label: 'Total Tax', value: formatPdfMoney(tax.totalTaxMinor || 0, currency) });
+      } else if (!isCreditNote) {
+        totalRows.push({
+          label: tax.regime === 'EXPORT_ZERO_RATED' ? 'Tax (Zero-Rated Export)' : 'Tax (GST N/A)',
+          value: formatPdfMoney(0, currency)
+        });
+      }
+
+      const totalBlockH = totalRows.length * 16 + 60;
+      if (summaryTop + totalBlockH > safeContentBottomY - 82) {
+        doc.addPage();
+        doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+        summaryTop = marginTop + 12;
+      }
+
+      // Left note card: Tax compliance & Terms
+      const notesX = marginX;
+      const notesW = 256;
+      const taxNoteText = cleanText(
+        tax.taxNote || (isCreditNote ? 'Credit note issued against verified refund.' : 'No GST applied. Issued as a payment receipt.')
+      );
+      const termsText = cleanText(
+        seller.invoiceTerms || 'Subscription fee covers the active CodeLens plan period shown above.'
+      );
+      doc.font('Helvetica').fontSize(7.8);
+      const taxNoteH = doc.heightOfString(taxNoteText, { width: notesW - 20 });
+      const termsH = doc.heightOfString(termsText, { width: notesW - 20 });
+      const notesBoxH = Math.max(82, 34 + taxNoteH + termsH + 10);
+
+      doc.roundedRect(notesX, summaryTop, notesW, notesBoxH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
