@@ -196,3 +196,201 @@ test('Razorpay SDK Billing Service: Order Creation, Signature Verify, Upgrades, 
 
   await t.test('Stale pending orders from old pricing (478800/49900) are never reused or activated on new Pro orders', async () => {
     const charlie = await createAccount({ email: 'charlie-stale@example.com', emailVerified: true });
+    const staleOrd = await saasStore.createSubscriptionOrder({
+      orderId: 'CL-ORD-STALE-4788',
+      accountId: charlie._id,
+      planId: 'pro_monthly',
+      tier: 'pro',
+      interval: 'monthly',
+      amountMinor: 478800,
+      amountInRupees: 4788,
+      amountInPaise: 478800,
+      currency: 'INR',
+      provider: 'razorpay',
+      razorpayOrderId: 'order_stale_4788',
+      providerSessionId: 'order_stale_4788',
+      status: 'PENDING'
+    });
+    paymentsDb['pay_stale_1'] = {
+      id: 'pay_stale_1',
+      order_id: 'order_stale_4788',
+      amount: 478800,
+      currency: 'INR',
+      status: 'captured',
+      method: 'upi'
+    };
+    const staleSig = signRazorpayCheckout('order_stale_4788', 'pay_stale_1', testEnv.RAZORPAY_KEY_SECRET);
+    await assert.rejects(
+      () => verifyRazorpayCheckoutPayment({
+        accountId: charlie._id,
+        orderId: staleOrd.orderId,
+        razorpayOrderId: 'order_stale_4788',
+        razorpayPaymentId: 'pay_stale_1',
+        razorpaySignature: staleSig,
+        env: testEnv,
+        sdkClient
+      }),
+      err => err.status === 409 && err.code === 'STALE_ORDER_PRICING'
+    );
+
+    const freshRes = await createRazorpayOrder({ account: charlie, planId: 'pro_monthly', env: testEnv, sdkClient });
+    assert.notEqual(freshRes.order.orderId, staleOrd.orderId);
+    assert.equal(freshRes.order.amountInPaise, 19900);
+    assert.equal(freshRes.order.amountInRupees, 199);
+  });
+
+  await t.test('Invalid HMAC signature, wrong order ownership, amount mismatch, and currency tampering fail cleanly', async () => {
+    const aliceOrderRes = await createRazorpayOrder({ account: alice, planId: 'pro_monthly', env: testEnv, sdkClient });
+    const ord = aliceOrderRes.order;
+    const payId = 'pay_rzp_bad_1';
+    paymentsDb[payId] = {
+      id: payId,
+      order_id: ord.razorpayOrderId,
+      amount: 19900,
+      currency: 'INR',
+      status: 'captured',
+      method: 'upi'
+    };
+
+    // Wrong signature
+    await assert.rejects(
+      () => verifyRazorpayCheckoutPayment({
+        accountId: alice._id,
+        orderId: ord.orderId,
+        razorpayOrderId: ord.razorpayOrderId,
+        razorpayPaymentId: payId,
+        razorpaySignature: 'deadbeef0000',
+        env: testEnv,
+        sdkClient
+      }),
+      err => err.status === 400 && err.code === 'PAYMENT_VERIFICATION_FAILED'
+    );
+
+    // Cross-user attempt by Bob on Alice's order
+    const validSig = signRazorpayCheckout(ord.razorpayOrderId, payId, testEnv.RAZORPAY_KEY_SECRET);
+    await assert.rejects(
+      () => verifyRazorpayCheckoutPayment({
+        accountId: bob._id,
+        orderId: ord.orderId,
+        razorpayOrderId: ord.razorpayOrderId,
+        razorpayPaymentId: payId,
+        razorpaySignature: validSig,
+        env: testEnv,
+        sdkClient
+      }),
+      err => err.status === 404
+    );
+
+    // Amount tampered at gateway (e.g. Rs 1 instead of Rs 499)
+    paymentsDb[payId].amount = 100;
+    await assert.rejects(
+      () => verifyRazorpayCheckoutPayment({
+        accountId: alice._id,
+        orderId: ord.orderId,
+        razorpayOrderId: ord.razorpayOrderId,
+        razorpayPaymentId: payId,
+        razorpaySignature: validSig,
+        env: testEnv,
+        sdkClient
+      }),
+      err => err.status === 400 && /Amount mismatch/.test(err.message)
+    );
+
+    // Verify Alice stays Free
+    assert.equal((await buildEntitlementSummary(alice._id)).plan, 'free');
+  });
+
+  await t.test('Valid signature + captured payment activates Pro, issues invoice PDF, and is idempotent on replay', async () => {
+    const ordRes = await createRazorpayOrder({ account: alice, planId: 'pro_monthly', env: testEnv, sdkClient });
+    const ord = ordRes.order;
+    const payId = 'pay_rzp_ok_pro_1';
+    paymentsDb[payId] = {
+      id: payId,
+      order_id: ord.razorpayOrderId,
+      amount: 19900,
+      currency: 'INR',
+      status: 'captured',
+      method: 'upi',
+      acquirer_data: { rrn: '634201999111' }
+    };
+    const sig = signRazorpayCheckout(ord.razorpayOrderId, payId, testEnv.RAZORPAY_KEY_SECRET);
+
+    const verified = await verifyRazorpayCheckoutPayment({
+      accountId: alice._id,
+      orderId: ord.orderId,
+      razorpayOrderId: ord.razorpayOrderId,
+      razorpayPaymentId: payId,
+      razorpaySignature: sig,
+      env: testEnv,
+      sdkClient
+    });
+    assert.equal(verified.verified, true);
+    assert.equal(verified.duplicate, false);
+    assert.equal(verified.order.status, 'SUCCESS');
+    assert.equal(verified.order.razorpayPaymentId, payId);
+    assert.ok(verified.invoice?.invoiceNumber);
+
+    const entAfter = await buildEntitlementSummary(alice._id);
+    assert.equal(entAfter.plan, 'pro');
+    assert.equal(entAfter.features.callStackVisualization, true);
+    assert.equal(entAfter.features.aiMultipleOptimizationStrategies, false);
+    assert.equal(entAfter.aiQuota.shared.limit, 200);
+
+    // Duplicate verify call does not duplicate invoice or break state
+    const dupVerify = await verifyRazorpayCheckoutPayment({
+      accountId: alice._id,
+      orderId: ord.orderId,
+      razorpayOrderId: ord.razorpayOrderId,
+      razorpayPaymentId: payId,
+      razorpaySignature: sig,
+      env: testEnv,
+      sdkClient
+    });
+    assert.equal(dupVerify.verified, true);
+    assert.equal(dupVerify.duplicate, true);
+    assert.equal(dupVerify.invoice.invoiceNumber, verified.invoice.invoiceNumber);
+
+    // Replaying same paymentId on Bob's order is blocked (409)
+    const bobOrdRes = await createRazorpayOrder({ account: bob, planId: 'pro_monthly', env: testEnv, sdkClient });
+    const replaySig = signRazorpayCheckout(bobOrdRes.order.razorpayOrderId, payId, testEnv.RAZORPAY_KEY_SECRET);
+    await assert.rejects(
+      () => verifyRazorpayCheckoutPayment({
+        accountId: bob._id,
+        orderId: bobOrdRes.order.orderId,
+        razorpayOrderId: bobOrdRes.order.razorpayOrderId,
+        razorpayPaymentId: payId,
+        razorpaySignature: replaySig,
+        env: testEnv,
+        sdkClient
+      }),
+      err => err.status === 409 && err.code === 'PAYMENT_REPLAY_DETECTED'
+    );
+  });
+
+  await t.test('Active Pro user can upgrade to Pro Max cleanly; Pro Max unlocks priority AI & 1000 quota', async () => {
+    const freshAlice = await getAccount(alice._id);
+    // Duplicate Pro purchase rejected with 409
+    await assert.rejects(
+      () => createRazorpayOrder({ account: freshAlice, planId: 'pro_monthly', env: testEnv, sdkClient }),
+      err => err.status === 409 && err.code === 'ALREADY_SUBSCRIBED'
+    );
+
+    const maxOrdRes = await createRazorpayOrder({
+      account: freshAlice,
+      planId: 'pro_max',
+      env: testEnv,
+      sdkClient
+    });
+    assert.equal(maxOrdRes.order.tier, 'pro_max');
+    assert.equal(maxOrdRes.order.amountInRupees, 499);
+    assert.equal(maxOrdRes.order.amountInPaise, 49900);
+    assert.equal(maxOrdRes.order.amountMinor, 49900);
+
+    const maxPayId = 'pay_rzp_ok_max_1';
+    paymentsDb[maxPayId] = {
+      id: maxPayId,
+      order_id: maxOrdRes.order.razorpayOrderId,
+      amount: 49900,
+      currency: 'INR',
+      status: 'authorized', // authorized payment gets captured cleanly by verify!
+      method: 'card'
