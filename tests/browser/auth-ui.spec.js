@@ -120,4 +120,43 @@ test.describe('Authentication UI, Password Security & Profile Photo Upload', () 
     // Capture screenshot of profile upload card
     await page.screenshot({ path: `docs/screenshots/profile_photo_upload_${testInfo.project.name}.png` });
   });
+
+  test('Forgot Password: Non-existent account blocks progression and does not render OTP/reset page', async ({ page }, testInfo) => {
+    await page.goto('/#landing');
+
+    // Open Auth modal
+    const authBtn = page.locator('header').getByRole('button', { name: /Sign in|Create account/i }).first();
+    await authBtn.click();
+
+    // Switch to Sign in
+    await page.locator('.modal .auth-tabs').getByRole('button', { name: 'Sign in' }).click();
+
+    // Click Forgot password?
+    await page.locator('.modal').getByRole('button', { name: 'Forgot password?' }).click();
+    await expect(page.getByRole('heading', { name: 'Get back into your account.' })).toBeVisible();
+
+    // Fill an unregistered non-existent email
+    const emailInput = page.locator('.modal input[type="email"]');
+    await emailInput.fill('completely-unregistered-account-999@example.com');
+
+    // Submit Send recovery instructions
+    const sendBtn = page.locator('.modal').getByRole('button', { name: 'Send recovery instructions' });
+    await sendBtn.click();
+
+    // Verify error is displayed
+    const errorMsg = page.locator('.modal .form-error');
+    await expect(errorMsg).toBeVisible();
+    await expect(errorMsg).toContainText(/No account found with this email address/i);
+
+    // Verify it did NOT render to the next page (OTP / 6-digit recovery code input)
+    await expect(page.getByRole('heading', { name: 'Check your inbox' })).not.toBeVisible();
+    await expect(page.getByRole('button', { name: 'Enter recovery code' })).not.toBeVisible();
+    await expect(page.locator('.modal').getByText(/6-digit recovery code/i)).not.toBeVisible();
+
+    // The email input must remain visible so the user stays on the forgot password entry page
+    await expect(emailInput).toBeVisible();
+
+    // Capture screenshot of the blocked non-existent account state
+    await page.screenshot({ path: `docs/screenshots/forgot_password_unregistered_${testInfo.project.name}.png` });
+  });
 });
