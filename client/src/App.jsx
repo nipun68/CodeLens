@@ -78,8 +78,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    refresh().catch(e => setError(e.message));
-    api('/health').then(d => setStorage(d.storage)).catch(() => {});
+    let cancelled = false;
+    const retryDelays = [600, 1200, 2000, 3000];
+
+    const bootstrap = async (attempt = 0) => {
+      try {
+        await refresh();
+        if (cancelled) return;
+        setError('');
+        api('/health').then(d => {
+          if (!cancelled) setStorage(d.storage);
+        }).catch(() => {});
+      } catch (e) {
+        if (cancelled) return;
+        const isTransient = /Cannot reach the API|Failed to fetch|NetworkError|502|503|504/i.test(e?.message || '');
+        if (isTransient && attempt < retryDelays.length) {
+          setTimeout(() => {
+            if (!cancelled) bootstrap(attempt + 1);
+          }, retryDelays[attempt]);
+          return;
+        }
+        setError(e.message || 'Cannot reach the API. Make sure the backend is running.');
+      }
+    };
+
+    bootstrap();
+    return () => { cancelled = true; };
   }, [refresh]);
 
   useEffect(() => {
@@ -147,7 +171,7 @@ export default function App() {
       history.replaceState({}, '', location.pathname + location.hash);
       if (billingStatus === 'cancelled') notify('Checkout cancelled. Your current plan has not changed.', 'info');
       if (billingStatus === 'success') {
-        notify('Checkout completed. Confirming your subscription with Stripe…', 'info');
+        notify('Checkout completed. Confirming your subscription…', 'info');
         let tries = 0;
         const timer = setInterval(async () => {
           tries++;
@@ -172,6 +196,11 @@ export default function App() {
   const navigate = id => {
     setMobileOpen(false);
     setUserOpen(false);
+    if (location.pathname !== '/') {
+      history.replaceState({}, '', `/#${id}`);
+      setPage(id);
+      return;
+    }
     if (page !== id) {
       location.hash = id;
       setPage(id);
@@ -303,10 +332,12 @@ export default function App() {
       <>
         <StudioWorkspace
           onBack={() => navigate('workspace')}
+          onUpgrade={() => navigate('subscription')}
           theme={theme}
           setTheme={setTheme}
           notify={notify}
           account={account}
+          setAccount={setAccount}
           mutate={mutate}
           initialAlgorithm={studioAlgorithm}
           initialCode={studioCode}
@@ -547,6 +578,8 @@ export default function App() {
             />
           )}
           {page === 'roadmap' && <Roadmap {...common} />}
+          {page === 'mentor' && <AiMentor {...common} initialCode={studioCode || ''} initialLanguage={studioLanguage || 'javascript'} />}
+          {page === 'career' && <CareerGoal {...common} />}
           {page === 'subscription' && <Subscription {...common} refresh={refresh} />}
 
           <footer className="page-footer">
