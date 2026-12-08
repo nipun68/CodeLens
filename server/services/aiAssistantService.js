@@ -507,3 +507,258 @@ const WORKSPACE_AI_ACTIONS = Object.freeze({
   find_bugs: {
     feature: 'aiBugDetection',
     requiredPlan: 'free',
+    mentorMode: 'explain_error',
+    label: 'Find Bugs'
+  },
+  improve: {
+    feature: 'aiBasicSuggestions',
+    requiredPlan: 'free',
+    mentorMode: 'hint',
+    label: 'Suggest Improvements'
+  },
+  optimize: {
+    feature: 'aiCodeOptimization',
+    requiredPlan: 'pro',
+    mentorMode: 'complexity',
+    label: 'Optimize Code'
+  },
+  refactor: {
+    feature: 'aiRefactoring',
+    requiredPlan: 'pro',
+    mentorMode: 'complexity',
+    label: 'AI Refactoring'
+  },
+  performance: {
+    feature: 'aiPerformanceAnalysis',
+    requiredPlan: 'pro',
+    mentorMode: 'complexity',
+    label: 'Performance Analysis'
+  },
+  alternatives: {
+    feature: 'aiAlternativeAlgorithms',
+    requiredPlan: 'pro',
+    mentorMode: 'complexity',
+    label: 'Alternative Algorithms'
+  },
+  multi_optimize: {
+    feature: 'aiMultipleOptimizationStrategies',
+    requiredPlan: 'pro_max',
+    mentorMode: 'complexity',
+    label: 'Multi-Strategy Optimization'
+  }
+});
+
+function parseWorkspaceAiJson(rawContent) {
+  if (!rawContent || typeof rawContent !== 'string') return null;
+  const fenced = rawContent.match(/```json\s*([\s\S]*?)\s*```/i);
+  const candidate = fenced ? fenced[1] : rawContent.trim();
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace <= firstBrace) return null;
+  try {
+    return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+  } catch {
+    return null;
+  }
+}
+
+export async function runWorkspaceAiAssist({
+  account,
+  action = 'explain',
+  code = '',
+  selectedCode = '',
+  language = 'javascript',
+  executionContext = null,
+  clientRequestId = null,
+  aiService = new AIService(),
+  signal = null
+}) {
+  if (!account?._id) {
+    throw Object.assign(new Error('Authentication required to use AI Workspace Assistant.'), { status: 401, code: 'AUTH_REQUIRED' });
+  }
+  const normalizedAction = String(action || 'explain').trim().toLowerCase();
+  const actionSpec = WORKSPACE_AI_ACTIONS[normalizedAction];
+  if (!actionSpec) {
+    throw Object.assign(new Error('Unsupported Workspace AI action.'), { status: 400, code: 'INVALID_AI_ACTION' });
+  }
+  if (typeof code !== 'string' || !code.trim()) {
+    throw Object.assign(new Error('Enter code in the editor before requesting AI assistance.'), { status: 400, code: 'INVALID_PROMPT' });
+  }
+  if (code.length > MAX_MENTOR_CODE_CHARS) {
+    throw Object.assign(new Error(`Source code exceeds maximum length (${MAX_MENTOR_CODE_CHARS} characters).`), {
+      status: 400,
+      code: 'AI_CODE_TOO_LARGE'
+    });
+  }
+
+  // Strictly validate server-computed entitlement BEFORE reserving AI quota
+  const access = await requireFeatureEntitlement(account, actionSpec.feature, actionSpec.requiredPlan);
+  const entitlements = await buildEntitlementSummary(account);
+  const tier = entitlements?.plan || 'free';
+  const maxStrategies = Math.max(
+    normalizedAction === 'multi_optimize' ? 3 : 1,
+    Number(entitlements?.features?.maxOptimizationStrategies || 0)
+  );
+  const isProTier = tier === 'pro' || tier === 'pro_max';
+
+  const quotaReservation = await reserveSharedAiQuotaSlot(account, 'mentor', { clientRequestId });
+  if (quotaReservation.idempotentHit) {
+    return quotaReservation.cachedResponse;
+  }
+
+  const targetSnippet = typeof selectedCode === 'string' && selectedCode.trim()
+    ? selectedCode.slice(0, 6000)
+    : '';
+  const structuredContext = buildStructuredCodeContext({
+    code,
+    language,
+    executionContext,
+    mode: actionSpec.mentorMode
+  });
+  const executed = Boolean(executionContext?.executed);
+
+  const actionInstructions = {
+    explain: 'Explain what this code does step-by-step in clear, beginner-friendly language.',
+    find_bugs: 'Identify potential bugs, edge cases, off-by-one errors, or unhandled failures and explain exact fixes.',
+    improve: 'Suggest clean readability, naming, and maintainability improvements without changing behavior.',
+    optimize: 'Analyze current bottlenecks, compute Time and Space complexity, and provide a behavior-preserving optimized implementation with clear trade-offs and alternative algorithm suggestion where applicable (e.g. Binary Search vs Linear Search if sorted prerequisites hold).',
+    refactor: 'Refactor the code cleanly for modular structure, readable naming, eliminated duplicate logic, and zero behavioral regressions.',
+    performance: 'Identify nested loops, redundant work, inefficient data structures, unnecessary allocations, or recursion overhead, and provide optimization guidance.',
+    alternatives: 'Compare the current algorithm against stronger alternative algorithms or data structures, explaining prerequisites, time/space trade-offs, and when to keep the original.',
+    multi_optimize: `Provide up to ${maxStrategies} distinct optimization strategies (e.g., optimal time complexity, minimal auxiliary memory, alternative algorithmic paradigm) comparing Time, Space, trade-offs, and ready-to-compare code implementations.`
+  }[normalizedAction];
+
+  const systemPrompt = `You are CodeLens Workspace Intelligence running on ${language}.
+TRUTH & SAFETY RULES:
+- Never fabricate runtime execution results, stdout, memory usage metrics, or timing improvements.
+- ${executed
+    ? 'Code Executed Flag is TRUE: ground runtime discussion strictly in attached execution output/trace.'
+    : 'Code Executed Flag is FALSE: label analysis strictly as static code & theoretical complexity analysis.'}
+- Never suggest an optimization that silently breaks edge cases or alters intended output.
+- Return a SINGLE valid JSON object wrapped in a \`\`\`json ... \`\`\` block with keys:
+  "summary": string,
+  "analysis": string,
+  "bottlenecks": string[],
+  "bugs": [{"line": number|null, "issue": string, "fix": string}],
+  "improvements": string[],
+  "complexity": {"currentTime": string, "currentSpace": string, "optimizedTime": string, "optimizedSpace": string},
+  "optimizedCode": string | null,
+  "modifications": string[],
+  "tradeOffs": string[],
+  "alternativeAlgorithm": {"name": string, "whyBetter": string, "requirements": string, "timeComparison": string, "spaceComparison": string, "keepOriginalWhen": string} | null,
+  "strategies": [{"title": string, "timeComplexity": string, "spaceComplexity": string, "summary": string, "tradeOffs": string, "code": string}]`;
+
+  const userPrompt = `Requested Action: ${actionSpec.label} (${normalizedAction})
+Goal: ${actionInstructions}
+${targetSnippet ? `Focus Selection:\n\`\`\`${language}\n${targetSnippet}\n\`\`\`\n` : ''}
+${isProTier ? `Tier Depth: ${tier.toUpperCase()} (provide up to ${maxStrategies} strategy entries for optimization actions).` : 'Tier Depth: FREE (keep explanation/bug/improvement concise and return optimizedCode=null, strategies=[]).'}`;
+
+  try {
+    const aiResult = await aiService.generateCodingResponse({
+      systemPrompt,
+      history: [],
+      userMessage: userPrompt,
+      codeContext: structuredContext,
+      tier,
+      signal
+    });
+
+    await finalizeSharedAiQuotaSlot(quotaReservation, {
+      success: true,
+      tokensUsed: aiResult.usage?.totalTokens || 0
+    });
+
+    const parsed = parseWorkspaceAiJson(aiResult.content);
+    const cleanedMessage = sanitizeAiOutput(parsed?.summary ? `${parsed.summary}\n\n${parsed.analysis || ''}`.trim() : aiResult.content, aiService.env);
+
+    // Strip optimization code/strategies defensively if non-entitled tier ever reached here
+    const safeStructured = parsed
+      ? {
+          summary: String(parsed.summary || '').trim(),
+          analysis: String(parsed.analysis || '').trim(),
+          bottlenecks: Array.isArray(parsed.bottlenecks) ? parsed.bottlenecks.map(String).slice(0, 8) : [],
+          bugs: Array.isArray(parsed.bugs) ? parsed.bugs.slice(0, 8) : [],
+          improvements: Array.isArray(parsed.improvements) ? parsed.improvements.map(String).slice(0, 8) : [],
+          complexity: parsed.complexity || null,
+          optimizedCode: access.allowed && ['optimize', 'refactor', 'performance', 'alternatives', 'multi_optimize'].includes(normalizedAction) && typeof parsed.optimizedCode === 'string'
+            ? parsed.optimizedCode
+            : null,
+          modifications: Array.isArray(parsed.modifications) ? parsed.modifications.map(String).slice(0, 8) : [],
+          tradeOffs: Array.isArray(parsed.tradeOffs) ? parsed.tradeOffs.map(String).slice(0, 8) : [],
+          alternativeAlgorithm: isProTier ? (parsed.alternativeAlgorithm || null) : null,
+          strategies: isProTier && Array.isArray(parsed.strategies)
+            ? parsed.strategies.slice(0, maxStrategies)
+            : []
+        }
+      : {
+          summary: cleanedMessage,
+          analysis: '',
+          bottlenecks: [],
+          bugs: [],
+          improvements: [],
+          complexity: null,
+          optimizedCode: null,
+          modifications: [],
+          tradeOffs: [],
+          alternativeAlgorithm: null,
+          strategies: []
+        };
+
+    const quota = await getSharedAiQuotaStatus(account, 'mentor');
+    const responsePayload = {
+      success: true,
+      action: normalizedAction,
+      label: actionSpec.label,
+      tier,
+      priorityProcessed: Boolean(entitlements?.features?.priorityAiProcessing),
+      executed,
+      message: cleanedMessage || aiResult.content,
+      structured: safeStructured,
+      modelDeployment: aiResult.modelDeployment,
+      usage: aiResult.usage,
+      quota,
+      entitlementsApplied: {
+        tier,
+        feature: actionSpec.feature,
+        maxOptimizationStrategies: entitlements?.features?.maxOptimizationStrategies || 0,
+        priorityAiProcessing: Boolean(entitlements?.features?.priorityAiProcessing)
+      }
+    };
+
+    recordIdempotentAiResponse(quotaReservation, responsePayload);
+    return responsePayload;
+  } catch (err) {
+    await finalizeSharedAiQuotaSlot(quotaReservation, { success: false });
+    throw err;
+  }
+}
+
+export async function getUserConversations(accountId, assistantType = null) {
+  return saasStore.listAiConversations(accountId, assistantType);
+}
+
+export async function getUserConversation(conversationId, accountId) {
+  const conv = await saasStore.getAiConversation(conversationId, accountId);
+  if (!conv) {
+    throw Object.assign(new Error('Conversation not found.'), { status: 404, code: 'NOT_FOUND' });
+  }
+  return conv;
+}
+
+export async function removeUserConversation(conversationId, accountId) {
+  const deleted = await saasStore.deleteAiConversation(conversationId, accountId);
+  if (!deleted) {
+    throw Object.assign(new Error('Conversation not found.'), { status: 404, code: 'NOT_FOUND' });
+  }
+  return { deleted: true, conversationId };
+}
+
+export default {
+  buildStructuredCodeContext,
+  chatWithXyz,
+  chatWithMentor,
+  runWorkspaceAiAssist,
+  getUserConversations,
+  getUserConversation,
+  removeUserConversation
+};
