@@ -362,3 +362,185 @@ test('One-Page A4 PDF Rendering, Discounts, Tax Modes, International Buyers, Ema
     currency: 'INR',
     paymentGateway: 'razorpay',
     razorpayOrderId: 'order_Pro199',
+    razorpayPaymentId: 'pay_Pro199'
+  });
+  assert.equal(countPdfPages(proReceiptBuf), 1, 'Pro 199 receipt must render on exactly 1 A4 page');
+
+  // D. Email content, attachments, production URL hygiene & deduplication
+  const emailContent = buildInvoiceEmailContent({
+    invoice: issued.invoice,
+    appUrl: 'http://localhost:5173', // simulated misconfig in prod must NOT leak localhost!
+    websiteUrl: 'https://codelens.app',
+    supportEmail: 'codelens044@gmail.com',
+    production: true
+  });
+  assert.equal(emailContent.subject, `Your CodeLens Invoice — ${issued.invoice.invoiceNumber}`);
+  assert.match(emailContent.html, /Thank you for subscribing to CodeLens!/);
+  assert.match(emailContent.html, /codelens044@gmail\.com/);
+  assert.match(emailContent.html, /https:\/\/codelens\.app/);
+  assert.doesNotMatch(emailContent.html, /localhost/);
+  assert.doesNotMatch(emailContent.text, /localhost/);
+
+  const sentPayloads = [];
+  const captureTransport = {
+    async sendMail(msg) {
+      sentPayloads.push(msg);
+      return { messageId: `msg-${sentPayloads.length}` };
+    }
+  };
+
+  const firstEmail = await sendInvoiceConfirmationEmail({
+    account: alice,
+    invoice: issued.invoice,
+    pdfBuffer: issued.pdfBuffer,
+    transportOverride: captureTransport,
+    env: gstEnv
+  });
+  assert.equal(firstEmail.sent, true);
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].subject, `Your CodeLens Invoice — ${issued.invoice.invoiceNumber}`);
+  assert.equal(sentPayloads[0].attachments.length, 1);
+  assert.equal(sentPayloads[0].attachments[0].filename, `${issued.invoice.invoiceNumber}.pdf`);
+  assert.equal(sentPayloads[0].attachments[0].contentType, 'application/pdf');
+
+  // Duplicate initial confirmation send is suppressed cleanly
+  const dupEmail = await sendInvoiceConfirmationEmail({
+    account: alice,
+    invoice: issued.invoice,
+    transportOverride: captureTransport,
+    env: gstEnv
+  });
+  assert.equal(dupEmail.skipped, true);
+  assert.equal(dupEmail.deduplicated, true);
+  assert.equal(sentPayloads.length, 1);
+
+  // Invoice record reflects delivered email status cleanly
+  const aliceInvAfterEmail = await saasStore.getInvoiceByNumber(issued.invoice.invoiceNumber);
+  assert.equal(aliceInvAfterEmail.emailDeliveryStatus, 'sent');
+  assert.ok(aliceInvAfterEmail.emailSentAt);
+
+  // E. Resend service & cooldown & ownership checks + zero duplicate InvoiceRecord
+  const resend1 = await resendInvoiceEmail({
+    invoiceNumber: issued.invoice.invoiceNumber,
+    accountId: alice._id,
+    cooldownMs: 15000,
+    transportOverride: captureTransport,
+    env: gstEnv
+  });
+  assert.equal(resend1.sent, true);
+  assert.equal(sentPayloads.length, 2);
+  assert.equal((await saasStore.listInvoicesByAccount(alice._id)).length, 1, 'Resend must never create a duplicate InvoiceRecord');
+
+  // Immediate repeat resend triggers cooldown (429)
+  await assert.rejects(
+    () => resendInvoiceEmail({
+      invoiceNumber: issued.invoice.invoiceNumber,
+      accountId: alice._id,
+      cooldownMs: 15000,
+      transportOverride: captureTransport,
+      env: gstEnv
+    }),
+    err => err.status === 429 && err.code === 'RESEND_COOLDOWN'
+  );
+
+  // Wrong user cannot resend (404)
+  await assert.rejects(
+    () => resendInvoiceEmail({
+      invoiceNumber: issued.invoice.invoiceNumber,
+      accountId: bob._id,
+      transportOverride: captureTransport,
+      env: gstEnv
+    }),
+    err => err.status === 404
+  );
+
+  // Unverified / VOID invoice cannot be emailed (400)
+  await saasStore.updateInvoiceStatus(issued.invoice.invoiceNumber, 'VOID');
+  await assert.rejects(
+    () => resendInvoiceEmail({
+      invoiceNumber: issued.invoice.invoiceNumber,
+      accountId: alice._id,
+      cooldownMs: 0,
+      transportOverride: captureTransport,
+      env: gstEnv
+    }),
+    err => err.status === 400 && err.code === 'INVOICE_NOT_SENDABLE'
+  );
+  await saasStore.updateInvoiceStatus(issued.invoice.invoiceNumber, 'PAID');
+
+  // F. HTTP Endpoint verification (auth, ownership, PDF download, and POST /resend)
+  const app = express();
+  app.use(express.json());
+  app.use(cookieParser());
+  app.use(extractSession);
+  app.use('/api', createBillingRouter({ demoBilling: false }));
+  app.use((err, _req, res, _next) => {
+    res.status(err.status || 500).json({ error: err.message, code: err.code || 'ERR' });
+  });
+
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections?.();
+    return new Promise(resolve => server.close(resolve));
+  });
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/api`;
+  const aliceToken = jwt.sign({ sub: alice._id }, authSecret, { expiresIn: '1h' });
+  const bobToken = jwt.sign({ sub: bob._id }, authSecret, { expiresIn: '1h' });
+
+  // Unauthenticated access denied (401)
+  const unauthRes = await fetch(`${baseUrl}/billing/invoices/${encodeURIComponent(issued.invoice.invoiceNumber)}/resend`, {
+    method: 'POST'
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // Wrong owner denied (404)
+  const bobPdfRes = await fetch(`${baseUrl}/billing/invoices/${encodeURIComponent(issued.invoice.invoiceNumber)}/pdf`, {
+    headers: { Cookie: `devpulse_session=${bobToken}` }
+  });
+  assert.equal(bobPdfRes.status, 404);
+
+  const bobResendRes = await fetch(`${baseUrl}/billing/invoices/${encodeURIComponent(issued.invoice.invoiceNumber)}/resend`, {
+    method: 'POST',
+    headers: { Cookie: `devpulse_session=${bobToken}` }
+  });
+  assert.equal(bobResendRes.status, 404);
+
+  // Authorized owner PDF download returns valid 1-page %PDF-
+  const alicePdfRes = await fetch(`${baseUrl}/billing/invoices/${encodeURIComponent(issued.invoice.invoiceNumber)}/pdf`, {
+    headers: { Cookie: `devpulse_session=${aliceToken}` }
+  });
+  assert.equal(alicePdfRes.status, 200);
+  assert.match(alicePdfRes.headers.get('content-type') || '', /application\/pdf/);
+  const downloadedBuf = Buffer.from(await alicePdfRes.arrayBuffer());
+  assert.equal(downloadedBuf.subarray(0, 5).toString('utf8'), '%PDF-');
+  assert.equal(countPdfPages(downloadedBuf), 1);
+
+  // Authorized owner resend hits cooldown from prior immediate resend above -> 429; test fresh invoice HTTP resend 200!
+  const order2 = {
+    ...longOrder,
+    orderId: 'CL-ORD-HTTP-200',
+    razorpayOrderId: 'order_Http200',
+    providerSessionId: 'order_Http200',
+    discountMinor: 0
+  };
+  const issued2 = await issueInvoiceForVerifiedPayment({
+    order: order2,
+    transaction: longTx,
+    account: alice,
+    periodStart: new Date('2026-12-01T00:00:00Z'),
+    periodEnd: new Date('2027-01-01T00:00:00Z'),
+    env: gstEnv
+  });
+  const aliceResend200 = await fetch(`${baseUrl}/billing/invoices/${encodeURIComponent(issued2.invoice.invoiceNumber)}/resend`, {
+    method: 'POST',
+    headers: { Cookie: `devpulse_session=${aliceToken}` }
+  });
+  assert.equal(aliceResend200.status, 200);
+  const resendBody = await aliceResend200.json();
+  assert.equal(resendBody.sent, true);
+  assert.equal(resendBody.invoiceNumber, issued2.invoice.invoiceNumber);
+  assert.equal(resendBody.deliveryStatus, 'sent');
+});
