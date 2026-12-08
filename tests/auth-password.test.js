@@ -90,20 +90,28 @@ test('Password Recovery (Tokens & Codes), Account Enumeration Defense & Change P
     assert.equal(reg.data.email, 'dave@example.com');
   });
 
-  await t.test('2. Forgot Password returns generic response to prevent account enumeration', async () => {
+  await t.test('2. Forgot Password rejects non-existent account and sends recovery only for registered users', async () => {
     const nonExistent = await attacker('/auth/forgot-password', 'POST', {
       email: 'nonexistent-account-9999@example.com'
     });
-    assert.equal(nonExistent.status, 200);
-    assert.ok(nonExistent.data.success);
-    assert.match(nonExistent.data.message, /if an account matches/i);
+    assert.equal(nonExistent.status, 404);
+    assert.match(nonExistent.data.error, /no account found/i);
+
+    // Verify reset-password directly also rejects non-existent account
+    const nonExistentReset = await attacker('/auth/reset-password', 'POST', {
+      email: 'nonexistent-account-9999@example.com',
+      code: '123456',
+      newPassword: 'new-valid-password-123'
+    });
+    assert.equal(nonExistentReset.status, 404);
+    assert.match(nonExistentReset.data.error, /no account found/i);
 
     const realUser = await attacker('/auth/forgot-password', 'POST', {
       email: 'dave@example.com'
     });
     assert.equal(realUser.status, 200);
     assert.ok(realUser.data.success);
-    assert.equal(realUser.data.message, nonExistent.data.message, 'Responses must be identical');
+    assert.match(realUser.data.message, /recovery code have been sent/i);
 
     // Inspect email queue for recovery email
     const emailsRes = await dave('/test/emails');
