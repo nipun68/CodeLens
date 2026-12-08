@@ -581,6 +581,7 @@ export default function App() {
           {page === 'mentor' && <AiMentor {...common} initialCode={studioCode || ''} initialLanguage={studioLanguage || 'javascript'} />}
           {page === 'career' && <CareerGoal {...common} />}
           {page === 'subscription' && <Subscription {...common} refresh={refresh} />}
+          {page === 'payment-result' && <PaymentResult {...common} refresh={refresh} />}
 
           <footer className="page-footer">
             <span>Made for the process. Not just the progress.</span>
@@ -704,6 +705,7 @@ export default function App() {
           }}
         />
       )}
+      <XyzHelpWidget account={account} setAccount={setAccount} navigate={navigate} />
       {toast && (
         <div key={toast.key} className={`toast toast-${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'}>
           {toast.type === 'error' ? <AlertCircle size={20} /> : <CheckCircle2 size={20} />}
@@ -954,10 +956,14 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
         method: 'POST',
         body: { email: recoveryTarget.trim().toLowerCase() }
       });
+      if (!res?.success) {
+        throw new Error(res?.message || 'No account found with this email address.');
+      }
       setRecoverySent(true);
-      notify(res.message || 'If an account matches that email, reset instructions have been sent.');
+      notify(res.message || 'Password reset instructions and a 6-digit recovery code have been sent to your email.');
     } catch (e) {
-      setError(e.message);
+      setError(e.message || 'No account found with this email address. Please check your email or create an account.');
+      setRecoverySent(false);
     } finally {
       setBusy(false);
     }
