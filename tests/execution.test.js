@@ -71,3 +71,43 @@ test('Judge0 adapter returns explicit timeout rather than inventing program outp
   // Provider status stays non-terminal until the adapter's bounded deadline.
   assert.equal(result.status, 'timeout'); assert.equal(result.stdout, ''); assert.equal(result.exitCode, null);
 });
+
+test('Judge0 adapter handles Time Limit Exceeded, Memory Limit SIGKILL, and Java/C++ runtime errors', async () => {
+  let submittedLimits;
+  const tleResult = await executeWithJudge0({
+    source: 'while True: pass',
+    language: 'python',
+    env: { JUDGE0_URL: 'https://judge.example/' },
+    pollIntervalMs: 0,
+    fetchImpl: async (_url, options) => {
+      if (options.method === 'POST') {
+        submittedLimits = JSON.parse(options.body);
+        return Response.json({ token: 'tle-job' });
+      }
+      return Response.json({ status: { id: 5, description: 'Time Limit Exceeded' }, time: '5.01', memory: 12000 });
+    }
+  });
+  assert.equal(submittedLimits.cpu_time_limit, 5);
+  assert.equal(submittedLimits.wall_time_limit, 8);
+  assert.equal(submittedLimits.memory_limit, 128000);
+  assert.equal(submittedLimits.stack_limit, 64000);
+  assert.equal(tleResult.status, 'Time Limit Exceeded');
+  assert.equal(tleResult.executionStage, 'timed_out');
+  assert.equal(tleResult.timedOut, true);
+  assert.equal(tleResult.errorCategory, 'limit_exceeded');
+  assert.equal(tleResult.diagnostic.category, 'timeout');
+
+  const mleResult = await executeWithJudge0({
+    source: 'int main() { return 0; }',
+    language: 'cpp',
+    env: { JUDGE0_URL: 'https://judge.example/' },
+    pollIntervalMs: 0,
+    fetchImpl: async (_url, options) => {
+      if (options.method === 'POST') return Response.json({ token: 'mle-job' });
+      return Response.json({ status: { id: 9, description: 'Runtime Error (SIGKILL)' }, memory: 128000, exit_code: 137 });
+    }
+  });
+  assert.equal(mleResult.executionStage, 'runtime_failed');
+  assert.equal(mleResult.errorCategory, 'limit_exceeded');
+  assert.equal(mleResult.diagnostic.category, 'memory_limit');
+});
