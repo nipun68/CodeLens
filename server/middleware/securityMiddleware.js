@@ -50,16 +50,18 @@ export const corsSecurityMiddleware = (req, res, next) => {
         const reqUrl = new URL(reqOrigin);
         return reqUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(reqUrl.hostname);
       }
+      return false;
     } catch {
-      isAllowed = false;
+      return false;
     }
+  };
 
-    if (isAllowed) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
-    }
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Idempotency-Key');
   }
 
   if (req.method === 'OPTIONS') {
@@ -67,22 +69,7 @@ export const corsSecurityMiddleware = (req, res, next) => {
   }
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-    let allowedOrigin = !origin;
-    if (origin) {
-      try {
-        const parsedOrigin = new URL(origin).origin;
-        const parsedConfigured = new URL(configuredOrigin).origin;
-        if (parsedOrigin === parsedConfigured) {
-          allowedOrigin = true;
-        } else if (!production) {
-          const reqUrl = new URL(origin);
-          allowedOrigin = reqUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(reqUrl.hostname);
-        }
-      } catch {
-        allowedOrigin = false;
-      }
-    }
-
+    const allowedOrigin = !origin || isOriginAllowed(origin);
     if (!allowedOrigin) {
       return res.status(403).json({ error: 'This request origin is not allowed.' });
     }
@@ -108,4 +95,20 @@ export const executionLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Execution limit reached. Please wait a minute.' }
+});
+
+export const checkoutLimiter = rateLimit({
+  windowMs: 60000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many checkout requests. Please wait a moment.' }
+});
+
+export const webhookLimiter = rateLimit({
+  windowMs: 60000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Webhook rate limit exceeded.' }
 });
