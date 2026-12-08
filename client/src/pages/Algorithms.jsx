@@ -1,44 +1,76 @@
 import React, { useState } from 'react';
-import { Binary, Play, RotateCcw, Plus, Trash2, ArrowRight } from 'lucide-react';
+import { LockKeyhole, Crown, ArrowRight } from 'lucide-react';
 
-export default function Algorithms() {
-  // 1. Array State
+function ProVisualizerGate({ title, onUpgrade }) {
+  return (
+    <div className="ds-gate">
+      <LockKeyhole size={22} />
+      <h4>{title} Visualizer requires Pro</h4>
+      <p>Free includes the interactive Array visualizer. Upgrade to CodeLens Pro to explore Stack, Queue, Linked List, Min-Heap, Binary Tree, and Graph operations.</p>
+      <button type="button" className="ds-btn ds-btn-primary" onClick={onUpgrade}>
+        <Crown size={14} /> Upgrade to Pro <ArrowRight size={14} />
+      </button>
+    </div>
+  );
+}
+
+export default function Algorithms({ account, navigate }) {
+  const allowedVisualizers = account?.entitlements?.features?.visualizers || ['array'];
+  const isAllowed = (key) => allowedVisualizers.includes(key);
+
+  // 1. Array State (Free + Pro)
   const [arrayItems, setArrayItems] = useState([10, 25, 40, 75]);
   const [arrayValInput, setArrayValInput] = useState('');
   const [arrayIdxInput, setArrayIdxInput] = useState('');
-  const [arrayLog, setArrayLog] = useState({ text: 'Deleted "34" at index 4. Time Complexity: O(1)', icon: '🗑️' });
+  const [arrayLog, setArrayLog] = useState({ text: 'Ready. Insert or delete elements to inspect O(1)/O(n) shifts.', icon: '⚡' });
   const [arrayHighlight, setArrayHighlight] = useState(null);
 
-  // 2. Stack State (bottom to top)
+  // 2. Stack State (Pro)
   const [stackItems, setStackItems] = useState([5, 12, 28]);
   const [stackInput, setStackInput] = useState('');
-  const [stackLog, setStackLog] = useState({ text: 'Popped "34" from top of stack. Time Complexity: O(1)', icon: '📥' });
+  const [stackLog, setStackLog] = useState({ text: 'LIFO Stack ready. Push or pop elements.', icon: '🥞' });
   const [stackHighlight, setStackHighlight] = useState(null);
 
-  // 3. Queue State (front to rear)
+  // 3. Queue State (Pro)
   const [queueItems, setQueueItems] = useState([15, 30, 45]);
   const [queueInput, setQueueInput] = useState('');
-  const [queueLog, setQueueLog] = useState({ text: 'Enqueued "45" at rear. Time Complexity: O(1)', icon: '🚶' });
+  const [queueLog, setQueueLog] = useState({ text: 'FIFO Queue ready. Enqueue or dequeue elements.', icon: '🚶' });
   const [queueHighlight, setQueueHighlight] = useState(null);
 
-  // 4. Linked List State
+  // 4. Linked List State (Pro)
   const [listItems, setListItems] = useState([34, 10, 20, 30]);
   const [listInput, setListInput] = useState('');
-  const [listLog, setListLog] = useState({ text: 'Prepended "34" at head. Time Complexity: O(1)', icon: '🔗' });
+  const [listLog, setListLog] = useState({ text: 'Singly Linked List ready.', icon: '🔗' });
   const [listHighlight, setListHighlight] = useState(null);
+
+  // 5. Min-Heap State (Pro)
+  const [heapItems, setHeapItems] = useState([10, 24, 18, 42, 31]);
+  const [heapInput, setHeapInput] = useState('');
+  const [heapLog, setHeapLog] = useState({ text: 'Min-Heap ready. Root is always minimum.', icon: '⛰️' });
+
+  // 6. Binary Tree (BST) State (Pro)
+  const [treeNodes, setTreeNodes] = useState([40, 20, 60, 10, 30, 50, 70]);
+  const [treeInput, setTreeInput] = useState('');
+  const [treeLog, setTreeLog] = useState({ text: 'Binary Search Tree level-order view ready.', icon: '🌳' });
+
+  // 7. Graph Adjacency State (Pro)
+  const [graphEdges, setGraphEdges] = useState([['A', 'B'], ['A', 'C'], ['B', 'D'], ['C', 'D']]);
+  const [graphFrom, setGraphFrom] = useState('');
+  const [graphTo, setGraphTo] = useState('');
+  const [graphLog, setGraphLog] = useState({ text: 'Undirected Graph ready. Add edges to explore adjacency.', icon: '🕸️' });
+
+  const goUpgrade = () => navigate?.('subscription');
 
   // ---- Array Handlers ----
   const handleArrayInsert = () => {
     if (!arrayValInput.trim()) return;
     const val = isNaN(Number(arrayValInput)) ? arrayValInput.trim() : Number(arrayValInput);
     const idx = arrayIdxInput.trim() === '' ? arrayItems.length : Math.max(0, Math.min(arrayItems.length, parseInt(arrayIdxInput, 10) || 0));
-
     const updated = [...arrayItems];
     updated.splice(idx, 0, val);
     setArrayItems(updated);
     setArrayHighlight(idx);
-    const complexity = idx === arrayItems.length ? 'O(1)' : 'O(n)';
-    setArrayLog({ text: `Inserted "${val}" at index ${idx}. Time Complexity: ${complexity}`, icon: '⚡' });
+    setArrayLog({ text: `Inserted "${val}" at index ${idx}. Time Complexity: ${idx === arrayItems.length ? 'O(1)' : 'O(n)'}`, icon: '⚡' });
     setArrayValInput('');
     setArrayIdxInput('');
     setTimeout(() => setArrayHighlight(null), 1200);
@@ -48,16 +80,9 @@ export default function Algorithms() {
     if (arrayItems.length === 0) return;
     const idx = arrayIdxInput.trim() === '' ? arrayItems.length - 1 : Math.max(0, Math.min(arrayItems.length - 1, parseInt(arrayIdxInput, 10) || 0));
     const val = arrayItems[idx];
-    const updated = arrayItems.filter((_, i) => i !== idx);
-    setArrayItems(updated);
-    const complexity = idx === arrayItems.length - 1 ? 'O(1)' : 'O(n)';
-    setArrayLog({ text: `Deleted "${val}" at index ${idx}. Time Complexity: ${complexity}`, icon: '🗑️' });
+    setArrayItems(arrayItems.filter((_, i) => i !== idx));
+    setArrayLog({ text: `Deleted "${val}" at index ${idx}. Time Complexity: ${idx === arrayItems.length - 1 ? 'O(1)' : 'O(n)'}`, icon: '🗑️' });
     setArrayIdxInput('');
-  };
-
-  const handleArrayClear = () => {
-    setArrayItems([]);
-    setArrayLog({ text: 'Cleared array. Time Complexity: O(1)', icon: '🧹' });
   };
 
   // ---- Stack Handlers ----
@@ -72,29 +97,10 @@ export default function Algorithms() {
   };
 
   const handleStackPop = () => {
-    if (stackItems.length === 0) {
-      setStackLog({ text: 'Stack Underflow: Stack is already empty.', icon: '⚠️' });
-      return;
-    }
+    if (stackItems.length === 0) return setStackLog({ text: 'Stack Underflow: empty.', icon: '⚠️' });
     const val = stackItems[stackItems.length - 1];
     setStackItems(stackItems.slice(0, -1));
-    setStackLog({ text: `Popped "${val}" from top of stack. Time Complexity: O(1)`, icon: '📥' });
-  };
-
-  const handleStackPeek = () => {
-    if (stackItems.length === 0) {
-      setStackLog({ text: 'Stack is empty. Nothing to peek.', icon: '👀' });
-      return;
-    }
-    const val = stackItems[stackItems.length - 1];
-    setStackHighlight(stackItems.length - 1);
-    setStackLog({ text: `Top element is "${val}". Time Complexity: O(1)`, icon: '👀' });
-    setTimeout(() => setStackHighlight(null), 1200);
-  };
-
-  const handleStackClear = () => {
-    setStackItems([]);
-    setStackLog({ text: 'Cleared stack. Time Complexity: O(1)', icon: '🧹' });
+    setStackLog({ text: `Popped "${val}". Time Complexity: O(1)`, icon: '📥' });
   };
 
   // ---- Queue Handlers ----
@@ -109,29 +115,10 @@ export default function Algorithms() {
   };
 
   const handleQueueDequeue = () => {
-    if (queueItems.length === 0) {
-      setQueueLog({ text: 'Queue Underflow: Queue is already empty.', icon: '⚠️' });
-      return;
-    }
+    if (queueItems.length === 0) return setQueueLog({ text: 'Queue Underflow: empty.', icon: '⚠️' });
     const val = queueItems[0];
     setQueueItems(queueItems.slice(1));
     setQueueLog({ text: `Dequeued "${val}" from front. Time Complexity: O(1)`, icon: '🏃' });
-  };
-
-  const handleQueueFront = () => {
-    if (queueItems.length === 0) {
-      setQueueLog({ text: 'Queue is empty.', icon: '👀' });
-      return;
-    }
-    const val = queueItems[0];
-    setQueueHighlight(0);
-    setQueueLog({ text: `Front element is "${val}". Time Complexity: O(1)`, icon: '👀' });
-    setTimeout(() => setQueueHighlight(null), 1200);
-  };
-
-  const handleQueueClear = () => {
-    setQueueItems([]);
-    setQueueLog({ text: 'Cleared queue. Time Complexity: O(1)', icon: '🧹' });
   };
 
   // ---- Linked List Handlers ----
