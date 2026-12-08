@@ -315,29 +315,72 @@ export const getCurrentSubscription = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+};
 
-  const { account, result: url } = await mutateAccount(req.accountId, async a => {
-    if (!a.email) fail('Create an account before subscribing.', 403);
-    if (a.state.subscription.plan === 'pro') fail('You already have Pro. Use Manage billing instead.', 409);
-    if (!a.stripeCustomerId) {
-      a.stripeCustomerId = (await stripe.customers.create(
-        { email: a.email, metadata: { accountId: a._id } },
-        { idempotencyKey: `customer-${a._id}` }
-      )).id;
-    }
-    const session = await stripe.checkout.sessions.create({
-      mode: 'subscription',
-      customer: a.stripeCustomerId,
-      line_items: [{ price, quantity: 1 }],
-      client_reference_id: a._id,
-      success_url: `${appUrl}/?billing=success#subscription`,
-      cancel_url: `${appUrl}/?billing=cancelled#subscription`,
-      subscription_data: { metadata: { accountId: a._id } }
+export const cancelPaidSubscription = async (req, res, next, stripe = null, demoBilling = false) => {
+  try {
+    const result = await cancelPaidSubscriptionService({
+      accountId: req.accountId,
+      immediate: Boolean(req.body?.immediate)
     });
-    return session.url;
-  });
+    res.json({
+      immediate: result.immediate,
+      account: await publicAccountWithEntitlements(result.account, stripe, demoBilling)
+    });
+  } catch (err) {
+    next(err);
+  }
+};
 
-  res.json({ url });
+export const getInvoices = async (req, res, next) => {
+  try {
+    const invoices = await listUserInvoices(req.accountId);
+    res.json({ invoices });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getInvoiceDetail = async (req, res, next) => {
+  try {
+    const invoice = await getAuthorizedInvoice(req.params.invoiceNumber, req.accountId);
+    res.json({ invoice });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const downloadInvoicePdf = async (req, res, next) => {
+  try {
+    const { invoice, buffer } = await getAuthorizedInvoicePdf(req.params.invoiceNumber, req.accountId);
+    const safeFilename = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const resendInvoice = async (req, res, next) => {
+  try {
+    const result = await resendInvoiceEmail({
+      invoiceNumber: req.params.invoiceNumber,
+      accountId: req.accountId
+    });
+    res.json({
+      sent: result.sent,
+      invoiceNumber: result.invoiceNumber,
+      recipient: result.recipient,
+      deliveryStatus: result.deliveryStatus,
+      emailSentAt: result.emailSentAt,
+      mode: result.mode,
+      error: result.error
+    });
+  } catch (err) {
+    next(err);
+  }
 };
 
 export const createPortalSession = async (req, res, stripe, appUrl) => {
