@@ -94,3 +94,100 @@ export function getBillingConfig(env = process.env) {
     businessStateCode: (env.BUSINESS_STATE_CODE || '').trim(),
     businessCountry: (env.BUSINESS_COUNTRY || 'IN').trim().toUpperCase(),
     businessGstin,
+    taxEnabled,
+    taxMode,
+    taxRatePercent,
+    taxCessPercent,
+    taxSacCode: (env.TAX_SAC_CODE || '').trim(),
+    isGstTaxInvoiceEligible,
+    websiteUrl,
+    supportEmail: (env.BUSINESS_SUPPORT_EMAIL || env.EMAIL_FROM || 'codelens044@gmail.com').replace(/^.*<([^>]+)>$/, '$1').trim(),
+    invoiceTerms: (env.INVOICE_TERMS || 'Subscription fee is billed per selected billing interval. Contact support for billing inquiries or refund requests.').trim(),
+    storageDir: env.INVOICE_STORAGE_DIR || 'data/invoices'
+  };
+
+  const stripeConfigured = Boolean(env.STRIPE_SECRET_KEY);
+  const demoBilling = !stripeConfigured && !razorpay.configured && !production && env.DEMO_BILLING === 'true';
+
+  return {
+    production,
+    appUrl,
+    apiBaseUrl,
+    demoBilling,
+    stripeConfigured,
+    razorpay,
+    invoice
+  };
+}
+
+/**
+ * Validates Razorpay configuration for the current runtime environment.
+ * Returns { valid, errors, config } without revealing secret values.
+ */
+export function validateRazorpayConfig(env = process.env) {
+  const config = getBillingConfig(env);
+  const errors = [];
+
+  if (!config.razorpay.enabled) {
+    return { valid: true, errors, config };
+  }
+
+  const { production, razorpay, appUrl, apiBaseUrl } = config;
+
+  if (razorpay.keyId && !/^rzp_(test|live)_[A-Za-z0-9]+$/.test(razorpay.keyId)) {
+    errors.push('RAZORPAY_KEY_ID must start with rzp_test_ or rzp_live_.');
+  }
+
+  if (production) {
+    if (!razorpay.keyId) errors.push('RAZORPAY_KEY_ID is required in production.');
+    if (!razorpay.keySecret) errors.push('RAZORPAY_KEY_SECRET is required in production.');
+    if (!razorpay.webhookSecret) errors.push('RAZORPAY_WEBHOOK_SECRET is required in production.');
+
+    if (appUrl) {
+      const feErr = validateGatewayEndpointUrl(appUrl, 'FRONTEND_URL/APP_URL', { production: true, required: false });
+      if (feErr) errors.push(feErr);
+    } else {
+      errors.push('FRONTEND_URL (or APP_URL) is required in production.');
+    }
+
+    if (apiBaseUrl) {
+      const beErr = validateGatewayEndpointUrl(apiBaseUrl, 'BACKEND_URL/API_BASE_URL', { production: true, required: false });
+      if (beErr) errors.push(beErr);
+    }
+  } else if (razorpay.enabled && !razorpay.configured && env.DEMO_BILLING !== 'true') {
+    if (!razorpay.keyId) errors.push('RAZORPAY_KEY_ID is missing.');
+    if (!razorpay.keySecret) errors.push('RAZORPAY_KEY_SECRET is missing.');
+  }
+
+  return { valid: errors.length === 0, errors, config };
+}
+
+export function assertRazorpayConfig(env = process.env, { requireWebhookSecret = false } = {}) {
+  const result = validateRazorpayConfig(env);
+  const errors = [...result.errors];
+  if (!result.config.razorpay.configured) {
+    if (!errors.some(e => e.includes('RAZORPAY_KEY_ID'))) {
+      errors.push('RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured.');
+    }
+  }
+  if (requireWebhookSecret && !result.config.razorpay.webhookSecret) {
+    if (!errors.some(e => e.includes('RAZORPAY_WEBHOOK_SECRET'))) {
+      errors.push('RAZORPAY_WEBHOOK_SECRET is required for webhook signature verification.');
+    }
+  }
+  if (errors.length > 0 || !result.config.razorpay.enabled) {
+    const err = new Error(
+      !result.config.razorpay.enabled
+        ? 'Razorpay billing is disabled on this server.'
+        : `Razorpay configuration error: ${errors.join(' ')}`
+    );
+    err.status = 503;
+    err.code = 'RAZORPAY_NOT_CONFIGURED';
+    err.validationErrors = errors;
+    err.expose = true;
+    throw err;
+  }
+  return result.config;
+}
+
+export default getBillingConfig;
