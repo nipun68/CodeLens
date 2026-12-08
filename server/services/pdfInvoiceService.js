@@ -135,3 +135,141 @@ export function renderInvoicePdfBuffer(invoice) {
       const rightEdge = pageW - marginX;
       const safeContentBottomY = pageH - marginBottom - 40; // ~773pt so footer at 780 never spills
 
+      const seller = invoice.sellerSnapshot || {};
+      const buyer = invoice.buyerSnapshot || {};
+      const tax = invoice.taxBreakdown || {};
+      const isCreditNote = invoice.type === 'credit_note';
+      const isTaxInvoice = invoice.type === 'invoice' || Boolean(tax.taxApplied);
+      const docTitle = isCreditNote ? 'CREDIT NOTE' : isTaxInvoice ? 'TAX INVOICE' : 'PAYMENT RECEIPT';
+      const currency = String(invoice.currency || 'INR').toUpperCase();
+
+      // 1. Top navy + CodeLens emerald accent strip
+      doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+      doc.rect(0, 0, 150, 6).fill(PALETTE.accent);
+
+      // 2. Header band: Brand + Seller on left, Document title + Status + Metadata on right
+      const headerTop = 22;
+      drawCodeLensLogo(doc, marginX, headerTop);
+
+      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(14.5)
+        .text(truncateText(seller.businessName || 'CodeLens', 40), marginX + 34, headerTop + 1, { width: 225, lineBreak: false });
+      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
+        .text('Program Intelligence Platform', marginX + 34, headerTop + 17, { width: 225, lineBreak: false });
+
+      let sellerY = headerTop + 33;
+      const sellerLines = [];
+      if (seller.businessLegalName && cleanText(seller.businessLegalName) !== cleanText(seller.businessName)) {
+        sellerLines.push(truncateText(seller.businessLegalName, 64));
+      }
+      if (seller.businessGstin) {
+        sellerLines.push(`GSTIN: ${cleanText(seller.businessGstin)}`);
+      }
+      const addressParts = [seller.businessAddress, seller.businessState, seller.businessCountry].map(v => cleanText(v)).filter(Boolean);
+      if (addressParts.length > 0) {
+        sellerLines.push(truncateText(addressParts.join(', '), 82));
+      }
+      if (seller.supportEmail) {
+        sellerLines.push(`Support: ${cleanText(seller.supportEmail)}`);
+      }
+      if (seller.websiteUrl) {
+        sellerLines.push(`Web: ${truncateText(seller.websiteUrl, 55)}`);
+      }
+
+      doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8);
+      for (const line of sellerLines) {
+        const h = doc.heightOfString(line, { width: 268 });
+        doc.text(line, marginX, sellerY, { width: 268 });
+        sellerY += h + 2;
+      }
+
+      // Right header column
+      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(15)
+        .text(docTitle, rightEdge - 220, headerTop, { width: 220, align: 'right', lineBreak: false });
+      drawStatusBadge(doc, invoice.status || 'PAID', rightEdge, headerTop + 20);
+
+      let metaY = headerTop + 44;
+      const metaRows = [
+        ['Document No.', invoice.invoiceNumber],
+        ['Issue Date', formatDateIso(invoice.issuedAt)],
+        ['Billing Period', invoice.billingPeriodStart ? `${formatDateIso(invoice.billingPeriodStart)} to ${formatDateIso(invoice.billingPeriodEnd)}` : 'One-time / Adjustment']
+      ];
+      if (invoice.parentInvoiceId) {
+        metaRows.push(['Original Ref', invoice.parentInvoiceId]);
+      }
+
+      for (const [label, value] of metaRows) {
+        doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
+          .text(label, rightEdge - 225, metaY, { width: 82, align: 'right', lineBreak: false });
+        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.2)
+          .text(truncateText(value, 34), rightEdge - 138, metaY, { width: 138, align: 'right', lineBreak: false });
+        metaY += 13;
+      }
+
+      const headerBottom = Math.max(sellerY, metaY) + 8;
+      doc.moveTo(marginX, headerBottom).lineTo(rightEdge, headerBottom).lineWidth(0.8).stroke(PALETTE.border);
+
+      // 3. Two-column Info Cards: BILLED TO & PAYMENT DETAILS
+      const cardsTop = headerBottom + 10;
+      const colGap = 14;
+      const colW = (contentW - colGap) / 2; // ~254.6pt each
+      const leftCardX = marginX;
+      const rightCardX = marginX + colW + colGap;
+
+      const buyerName = truncateText(buyer.name || 'CodeLens Subscriber', 110);
+      const buyerEmail = truncateText(buyer.email || '-', 64);
+      const buyerAddressParts = [buyer.address, buyer.state, buyer.country].map(v => cleanText(v)).filter(Boolean);
+      const buyerAddress = buyerAddressParts.length ? truncateText(buyerAddressParts.join(', '), 90) : '';
+      const buyerGstin = cleanText(buyer.gstin);
+
+      // Measure left & right card heights accurately before stroking boxes
+      let leftContentH = 22;
+      doc.font('Helvetica-Bold').fontSize(9.5);
+      leftContentH += doc.heightOfString(buyerName, { width: colW - 22 }) + 3;
+      doc.font('Helvetica').fontSize(8.2);
+      leftContentH += doc.heightOfString(buyerEmail, { width: colW - 22 }) + 3;
+      if (buyerAddress) {
+        leftContentH += doc.heightOfString(buyerAddress, { width: colW - 22 }) + 3;
+      }
+      if (tax.placeOfSupply && isTaxInvoice) {
+        leftContentH += 12;
+      }
+      if (buyerGstin) {
+        leftContentH += 12;
+      }
+
+      const gatewayName = cleanText(invoice.paymentGateway || 'Razorpay');
+      const gatewayLabel = gatewayName.toLowerCase() === 'razorpay' ? 'Razorpay' : gatewayName;
+      const rzpOrder = truncateText(invoice.razorpayOrderId || invoice.orderId || '-', 32);
+      const rzpPayment = truncateText(invoice.razorpayPaymentId || invoice.paymentReference || '-', 32);
+      const methodStr = cleanText(invoice.paymentMethod) ? `${cleanText(invoice.paymentMethod).toUpperCase()} · ${currency}` : currency;
+
+      const paymentInfoRows = [
+        ['Gateway', gatewayLabel],
+        ['Payment ID', rzpPayment],
+        ['Order ID', rzpOrder],
+        ['Method', methodStr]
+      ];
+      const rightContentH = 22 + paymentInfoRows.length * 13 + 6;
+      const cardH = Math.max(82, leftContentH + 6, rightContentH);
+
+      // Paint both card backgrounds first
+      doc.roundedRect(leftCardX, cardsTop, colW, cardH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+      doc.roundedRect(rightCardX, cardsTop, colW, cardH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+
+      // Render left card content
+      let curLeftY = cardsTop + 9;
+      doc.fillColor(PALETTE.muted).font('Helvetica-Bold').fontSize(7.5)
+        .text('BILLED TO', leftCardX + 11, curLeftY, { width: colW - 22, lineBreak: false });
+      curLeftY += 12;
+
+      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(9.5);
+      const bNameH = doc.heightOfString(buyerName, { width: colW - 22 });
+      doc.text(buyerName, leftCardX + 11, curLeftY, { width: colW - 22 });
+      curLeftY += bNameH + 2;
+
+      doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8.2);
+      const bEmailH = doc.heightOfString(buyerEmail, { width: colW - 22 });
+      doc.text(buyerEmail, leftCardX + 11, curLeftY, { width: colW - 22 });
+      curLeftY += bEmailH + 2;
+
+      if (buyerAddress) {
