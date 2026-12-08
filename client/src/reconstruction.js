@@ -140,6 +140,9 @@ export function normalizeTraceEvents(events = [], meta = {}) {
       value: val,
       stateSnapshot: snapshot !== undefined ? JSON.parse(JSON.stringify(snapshot)) : undefined,
       variables,
+      stackFrames: Array.isArray(ev.stackFrames) ? ev.stackFrames : undefined,
+      memory: ev.memory && typeof ev.memory === 'object' ? ev.memory : undefined,
+      stackAccuracy: ev.stackAccuracy || undefined,
       description: ev.desc || ev.description || (op ? `Executed ${op} on ${dsId}` : `Step ${stepNum}`),
       elapsedMs: ev.elapsedMs || ev.time || 0,
       status: ev.status || 'ok'
@@ -177,6 +180,8 @@ export function reconstructStateAtStep(trace, targetStepIndex = 0) {
       dataStructures: {},
       variables: {},
       callStack: [],
+      stackFrames: [],
+      memory: null,
       stepIndex: 0,
       totalSteps: 0,
       history: []
@@ -186,7 +191,7 @@ export function reconstructStateAtStep(trace, targetStepIndex = 0) {
   const boundedIndex = Math.max(0, Math.min(targetStepIndex, trace.steps.length - 1));
   const currentStep = trace.steps[boundedIndex];
   const activeLine = currentStep.sourceLine || 1;
-  const callStack = currentStep.callStack || ['main()'];
+  const callStack = currentStep.callStack || (trace.callStackLocked ? [] : ['main()']);
 
   // Accumulate data structures and variables sequentially up to target step
   const dataStructures = {};
@@ -277,12 +282,27 @@ export function reconstructStateAtStep(trace, targetStepIndex = 0) {
     }
   }
 
+  const stackFrames = Array.isArray(currentStep.stackFrames) && currentStep.stackFrames.length > 0
+    ? currentStep.stackFrames
+    : callStack.map((label, idx) => ({
+        name: String(label || 'main()'),
+        args: {},
+        locals: idx === callStack.length - 1 ? { ...variables } : {},
+        line: idx === callStack.length - 1 ? activeLine : null,
+        returnValue: idx === callStack.length - 1 && (currentStep.eventType === 'method_exit' || currentStep.eventType === 'return')
+          ? currentStep.value
+          : undefined,
+        status: idx === callStack.length - 1 ? 'active' : 'waiting'
+      }));
+
   return {
     currentStep,
     activeLine,
     dataStructures,
     variables,
     callStack,
+    stackFrames,
+    memory: currentStep.memory || null,
     stepIndex: boundedIndex,
     totalSteps: trace.steps.length
   };
