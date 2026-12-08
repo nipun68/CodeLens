@@ -571,3 +571,290 @@ export function WorkspaceAiPanel({
   };
 
   const strategies = aiResult?.structured?.strategies || [];
+  const activeProposedCode =
+    strategies.length > 0 && strategies[selectedStrategyIdx]?.code
+      ? strategies[selectedStrategyIdx].code
+      : aiResult?.structured?.optimizedCode;
+
+  const handleBenchmarkCompare = async () => {
+    if (!activeProposedCode) return;
+    setCompareLoading(true);
+    setCompareResult(null);
+    try {
+      const data = await api('/v1/execution/compare', {
+        method: 'POST',
+        body: {
+          originalCode: code,
+          optimizedCode: activeProposedCode,
+          language,
+          stdin: ''
+        }
+      });
+      setCompareResult(data);
+    } catch (err) {
+      setAiError(err.message || 'Benchmark comparison failed.');
+    } finally {
+      setCompareLoading(false);
+    }
+  };
+
+  return (
+    <div className="tab-pane ai-workspace-pane">
+      <div className="pane-header">
+        <div>
+          <h3>Workspace AI Intelligence</h3>
+          <span className="scope-tag" style={{ marginLeft: 0, marginTop: 4, display: 'inline-block' }}>
+            Azure Foundry ({aiResult?.modelDeployment || 'codelens-chat-model'}) • {tier.toUpperCase()}
+          </span>
+        </div>
+        {quota && (
+          <span className="scope-tag">
+            AI Quota: Used {quota.used ?? 0} / {quota.limit ?? 2} · {quota.remaining ?? 0} left
+          </span>
+        )}
+      </div>
+
+      <div className="ai-actions-grid">
+        {actions.map(act => {
+          const Icon = act.icon;
+          const busy = loadingAction === act.id;
+          return (
+            <button
+              key={act.id}
+              type="button"
+              disabled={Boolean(loadingAction)}
+              onClick={() => handleAction(act)}
+              className={`ai-action-chip ${act.unlocked ? '' : 'is-locked'} ${aiResult?.action === act.id ? 'is-active' : ''}`}
+            >
+              <Icon size={13} />
+              <span>{busy ? 'Analyzing...' : act.label}</span>
+              {!act.unlocked && (
+                <span className={`chip-tier-tag ${act.tier === 'pro_max' ? 'is-max' : ''}`}>
+                  {act.tier === 'pro_max' ? 'MAX' : 'PRO'} <Lock size={10} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {lockedPrompt && (
+        <div style={{ marginTop: 14 }}>
+          <LockedFeatureCard
+            title={lockedPrompt.tier === 'pro_max' ? 'PRO MAX MULTI-STRATEGY INTELLIGENCE' : `AI ${lockedPrompt.label.toUpperCase()}`}
+            badge={lockedPrompt.tier === 'pro_max' ? 'PRO MAX' : 'PRO'}
+            description={
+              lockedPrompt.tier === 'pro_max'
+                ? 'Unlock multiple parallel optimization strategies, alternative paradigm trade-offs, and priority AI processing.'
+                : 'Get optimized implementations, complexity reductions, refactoring guidance, and live sandbox performance comparisons.'
+            }
+            highlights={[
+              'Before vs After code diff & manual apply guard',
+              'Alternative algorithm recommendations & complexity matrix',
+              'Actual sandbox runtime & memory benchmark comparison'
+            ]}
+            onUpgrade={onUpgrade}
+          />
+        </div>
+      )}
+
+      {aiError && (
+        <div className="ai-error-banner">
+          <AlertTriangle size={15} />
+          <span>{aiError}</span>
+        </div>
+      )}
+
+      {!aiResult && !lockedPrompt && !aiError && (
+        <div className="tab-pane-empty">
+          <div className="empty-icon"><Sparkles size={22} /></div>
+          <h4>Ready for AI Code Intelligence</h4>
+          <p>
+            Select a Free action (<strong>Explain Code</strong>, <strong>Find Bugs</strong>, <strong>Improvements</strong>)
+            {isPro ? ' or run Pro Optimization, Refactoring, and Sandbox Benchmarking.' : ' — or upgrade to Pro for AI Code Optimization and Benchmarks.'}
+          </p>
+        </div>
+      )}
+
+      {aiResult && (
+        <div className="ai-result-stack">
+          <div className="ai-summary-card">
+            <div className="ai-card-top">
+              <strong>{aiResult.label}</strong>
+              <span className="scope-tag">
+                {aiResult.executed ? 'Grounded in Execution' : 'Static Code Analysis'}
+                {aiResult.priorityProcessed ? ' • Priority' : ''}
+              </span>
+            </div>
+            <p className="ai-summary-text">{aiResult.structured?.summary || aiResult.message}</p>
+            {aiResult.structured?.analysis && (
+              <p className="ai-analysis-detail">{aiResult.structured.analysis}</p>
+            )}
+          </div>
+
+          {aiResult.structured?.complexity && (
+            <div className="algo-properties">
+              <div><strong>Current Time:</strong> {aiResult.structured.complexity.currentTime || '—'}</div>
+              <div><strong>Current Space:</strong> {aiResult.structured.complexity.currentSpace || '—'}</div>
+              <div><strong>Optimized Time:</strong> {aiResult.structured.complexity.optimizedTime || '—'}</div>
+              <div><strong>Optimized Space:</strong> {aiResult.structured.complexity.optimizedSpace || '—'}</div>
+            </div>
+          )}
+
+          {Array.isArray(aiResult.structured?.bottlenecks) && aiResult.structured.bottlenecks.length > 0 && (
+            <div className="ai-list-card">
+              <div className="algo-section-label">Bottlenecks & Inefficiencies</div>
+              <ul>{aiResult.structured.bottlenecks.map((b, i) => <li key={i}>{b}</li>)}</ul>
+            </div>
+          )}
+
+          {Array.isArray(aiResult.structured?.bugs) && aiResult.structured.bugs.length > 0 && (
+            <div className="ai-list-card">
+              <div className="algo-section-label">Detected Bugs & Fixes</div>
+              <ul>
+                {aiResult.structured.bugs.map((b, i) => (
+                  <li key={i}>
+                    {b.line ? `Line ${b.line}: ` : ''}<strong>{b.issue}</strong> — {b.fix}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {aiResult.structured?.alternativeAlgorithm?.name && (
+            <div className="ai-list-card">
+              <div className="algo-section-label">Alternative Algorithm: {aiResult.structured.alternativeAlgorithm.name}</div>
+              <p style={{ fontSize: 13, margin: '4px 0' }}>{aiResult.structured.alternativeAlgorithm.whyBetter}</p>
+              <div className="algo-properties" style={{ marginTop: 8 }}>
+                <div><strong>Requirements:</strong> {aiResult.structured.alternativeAlgorithm.requirements}</div>
+                <div><strong>Time:</strong> {aiResult.structured.alternativeAlgorithm.timeComparison}</div>
+                <div><strong>Space:</strong> {aiResult.structured.alternativeAlgorithm.spaceComparison}</div>
+                <div><strong>Keep Original When:</strong> {aiResult.structured.alternativeAlgorithm.keepOriginalWhen}</div>
+              </div>
+            </div>
+          )}
+
+          {strategies.length > 1 && (
+            <div className="ai-strategies-tabs">
+              {strategies.map((st, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className={`ai-strategy-tab ${selectedStrategyIdx === idx ? 'active' : ''}`}
+                  onClick={() => { setSelectedStrategyIdx(idx); setCompareResult(null); setConfirmApply(false); }}
+                >
+                  Strategy {idx + 1}: {st.title} ({st.timeComplexity})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activeProposedCode && isPro && (
+            <div className="ai-diff-section">
+              <div className="ai-diff-header">
+                <strong>Before vs After Comparison</strong>
+                <div className="ai-diff-actions">
+                  <button
+                    type="button"
+                    className="ide-btn ide-btn-secondary"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(activeProposedCode);
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1800);
+                    }}
+                  >
+                    {copied ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  {onRunCode && (
+                    <button type="button" className="ide-btn ide-btn-secondary" onClick={onRunCode}>
+                      <Play size={13} />
+                      <span>Run Original</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ide-btn ide-btn-secondary"
+                    onClick={handleBenchmarkCompare}
+                    disabled={compareLoading}
+                  >
+                    <Gauge size={13} />
+                    <span>{compareLoading ? 'Measuring...' : 'Compare Performance'}</span>
+                  </button>
+                  {!confirmApply ? (
+                    <button
+                      type="button"
+                      className="ide-btn ide-btn-primary"
+                      onClick={() => setConfirmApply(true)}
+                    >
+                      <ShieldCheck size={13} />
+                      <span>Apply Optimized Code</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ide-btn ide-btn-primary"
+                      onClick={() => {
+                        onApplyCode?.(activeProposedCode);
+                        setConfirmApply(false);
+                        if (notify) notify('Applied AI optimized code to editor', 'success');
+                      }}
+                    >
+                      <Check size={13} />
+                      <span>Confirm Replace Editor</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ai-diff-grid">
+                <div className="ai-code-box">
+                  <div className="ai-code-box-head">Original Code</div>
+                  <pre>{code}</pre>
+                </div>
+                <div className="ai-code-box is-proposed">
+                  <div className="ai-code-box-head">AI Proposed Code</div>
+                  <pre>{activeProposedCode}</pre>
+                </div>
+              </div>
+
+              {compareResult && (
+                <div className="ai-benchmark-card">
+                  <div className="algo-section-label">
+                    Measured Sandbox Benchmark ({compareResult.runtimeVersion})
+                  </div>
+                  <div className="algo-properties">
+                    <div>
+                      <strong>Original Time:</strong>{' '}
+                      {compareResult.original?.timeSeconds !== null ? `${compareResult.original.timeSeconds}s` : 'N/A'}
+                    </div>
+                    <div>
+                      <strong>Optimized Time:</strong>{' '}
+                      {compareResult.optimized?.timeSeconds !== null ? `${compareResult.optimized.timeSeconds}s` : 'N/A'}
+                    </div>
+                    <div>
+                      <strong>Original Memory:</strong>{' '}
+                      {compareResult.original?.memoryKb !== null ? `${compareResult.original.memoryKb} KB` : 'N/A'}
+                    </div>
+                    <div>
+                      <strong>Optimized Memory:</strong>{' '}
+                      {compareResult.optimized?.memoryKb !== null ? `${compareResult.optimized.memoryKb} KB` : 'N/A'}
+                    </div>
+                    <div>
+                      <strong>Output Correctness:</strong>{' '}
+                      {compareResult.outputsMatch ? 'Identical stdout (Verified)' : 'Output mismatch or error'}
+                    </div>
+                    <div>
+                      <strong>Speedup:</strong>{' '}
+                      {compareResult.speedupRatio ? `${compareResult.speedupRatio}x` : 'Insufficient timing delta'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
