@@ -190,3 +190,196 @@ export async function retrieveGroundedKnowledge({
       emitRagLog({
         logger,
         telemetry,
+        env,
+        event: 'RAG_EMBEDDING_FAILED',
+        level: 'warn',
+        requestId,
+        assistantType,
+        errorCategory: err.category || err.code || 'embedding_error',
+        status: 'error'
+      });
+      if (strict) throw err;
+      return {
+        requestId,
+        enabled: true,
+        configured: true,
+        attempted: true,
+        used: false,
+        empty: true,
+        searchMode: normalizedMode,
+        errorCode: err.code || 'RAG_EMBEDDING_FAILED',
+        contextText: '',
+        chunks: [],
+        sources: [],
+        retrievalLatencyMs: 0,
+        embeddingLatencyMs: 0
+      };
+    }
+  }
+
+  const searchStartMs = Date.now();
+  let rawDocs = [];
+  let retrievalLatencyMs = 0;
+  let searchMeta = { searchMode: normalizedMode, semanticApplied: false, semanticFallbackUsed: false };
+  try {
+    const selectFields = [
+      cfg.fields.idField,
+      cfg.fields.parentIdField,
+      cfg.fields.titleField,
+      cfg.fields.contentField
+    ].filter(Boolean);
+
+    const rawResponse = await ragClient.searchDocuments({
+      searchText: cleanQuery,
+      vector: embResult.embedding,
+      topK: effectiveTopK,
+      selectFields,
+      useSemantic: cfg.useSemantic,
+      searchMode: normalizedMode,
+      signal
+    });
+    retrievalLatencyMs = Date.now() - searchStartMs;
+    rawDocs = Array.isArray(rawResponse?.value) ? rawResponse.value : [];
+    if (rawResponse?._ragMeta) searchMeta = rawResponse._ragMeta;
+  } catch (err) {
+    retrievalLatencyMs = Date.now() - searchStartMs;
+    emitRagLog({
+      logger,
+      telemetry,
+      env,
+      event: 'RAG_SEARCH_FAILED',
+      level: 'warn',
+      requestId,
+      assistantType,
+      retrievalLatencyMs,
+      embeddingLatencyMs: embResult.latencyMs,
+      errorCategory: err.category || err.code || 'search_error',
+      status: 'error'
+    });
+    if (strict) throw err;
+    return {
+      requestId,
+      enabled: true,
+      configured: true,
+      attempted: true,
+      used: false,
+      empty: true,
+      errorCode: err.code || 'RAG_SEARCH_FAILED',
+      contextText: '',
+      chunks: [],
+      sources: [],
+      retrievalLatencyMs,
+      embeddingLatencyMs: embResult.latencyMs
+    };
+  }
+
+  let normalized = rawDocs
+    .map(doc => normalizeRetrievedChunk(doc, cfg.fields))
+    .filter(c => c.content.length > 0);
+
+  if (effectiveThreshold !== null && effectiveThreshold !== undefined && Number.isFinite(Number(effectiveThreshold))) {
+    const cutoff = Number(effectiveThreshold);
+    normalized = normalized.filter(c => (c.rerankerScore !== null ? c.rerankerScore : c.score) >= cutoff);
+  }
+
+  normalized.sort((a, b) => {
+    const scoreA = a.rerankerScore !== null ? a.rerankerScore : a.score;
+    const scoreB = b.rerankerScore !== null ? b.rerankerScore : b.score;
+    return scoreB - scoreA;
+  });
+
+  const deduplicated = deduplicateChunks(normalized).slice(0, effectiveTopK);
+
+  if (deduplicated.length === 0) {
+    emitRagLog({
+      logger,
+      telemetry,
+      env,
+      event: 'RAG_SEARCH_EMPTY',
+      requestId,
+      assistantType,
+      resultCount: 0,
+      retrievalLatencyMs,
+      embeddingLatencyMs: embResult.latencyMs,
+      status: 'empty'
+    });
+    return {
+      requestId,
+      enabled: true,
+      configured: true,
+      attempted: true,
+      used: false,
+      empty: true,
+      searchMode: searchMeta.searchMode,
+      semanticApplied: searchMeta.semanticApplied,
+      semanticFallbackUsed: searchMeta.semanticFallbackUsed,
+      errorCode: null,
+      contextText: '',
+      chunks: [],
+      sources: [],
+      retrievalLatencyMs,
+      embeddingLatencyMs: embResult.latencyMs
+    };
+  }
+
+  emitRagLog({
+    logger,
+    telemetry,
+    env,
+    event: 'RAG_SEARCH_SUCCESS',
+    requestId,
+    assistantType,
+    resultCount: deduplicated.length,
+    retrievalLatencyMs,
+    embeddingLatencyMs: embResult.latencyMs,
+    status: 'ok'
+  });
+
+  const built = buildCompactRagContext(deduplicated, { env });
+  const sources = extractPublicCitations(built.includedChunks);
+
+  emitRagLog({
+    logger,
+    telemetry,
+    env,
+    event: 'RAG_CONTEXT_BUILT',
+    requestId,
+    assistantType,
+    resultCount: built.includedChunks.length,
+    retrievalLatencyMs,
+    embeddingLatencyMs: embResult.latencyMs,
+    status: 'ok'
+  });
+
+  return {
+    requestId,
+    enabled: true,
+    configured: true,
+    attempted: true,
+    used: built.includedChunks.length > 0,
+    empty: built.includedChunks.length === 0,
+    searchMode: searchMeta.searchMode,
+    semanticApplied: searchMeta.semanticApplied,
+    semanticFallbackUsed: searchMeta.semanticFallbackUsed,
+    errorCode: null,
+    contextText: built.contextText,
+    chunks: built.includedChunks,
+    formattedResults: formatSearchApiResults(built.includedChunks),
+    sources,
+    truncated: built.truncated,
+    totalTokensEstimate: built.totalTokensEstimate,
+    retrievalLatencyMs,
+    embeddingLatencyMs: embResult.latencyMs
+  };
+}
+
+export {
+  validateSearchQuery,
+  getRagStatusSnapshot,
+  checkRagHealth,
+  auditRagIndex,
+  formatSearchApiResults,
+  extractPublicCitations,
+  validateAnswerCitations,
+  buildCompactRagContext
+};
