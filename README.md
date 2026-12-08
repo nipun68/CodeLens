@@ -59,22 +59,22 @@ Set `JUDGE0_URL` to a trusted Judge0-compatible API base URL. Set `JUDGE0_API_KE
 
 ```dotenv
 DEMO_BILLING=false
+BILLING_CURRENCY=INR
+PRO_MONTHLY_PRICE_INR=199
+PRO_MONTHLY_PRICE_MINOR=19900
+PRO_MAX_MONTHLY_PRICE_INR=499
+PRO_MAX_MONTHLY_PRICE_MINOR=49900
+
+RAZORPAY_ENABLED=true
+RAZORPAY_KEY_ID=rzp_test_...
+RAZORPAY_KEY_SECRET=...
+RAZORPAY_WEBHOOK_SECRET=...
 ```
 
-3. Forward local webhook events with the Stripe CLI:
+3. Register the webhook endpoint `${BACKEND_URL}/api/payments/webhook` in the Razorpay Dashboard for `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, and `refund.processed`.
+4. **Access is granted only after HMAC-SHA256 signature verification (`POST /api/payments/verify`) or verified raw-body webhook confirmation (`POST /api/payments/webhook`)**, never from client-only state.
 
-```bash
-stripe listen --forward-to localhost:3001/api/billing/webhook
-```
-
-Copy the printed signing secret to `STRIPE_WEBHOOK_SECRET`, then restart the backend.
-
-4. Enable the Stripe customer billing portal in your Stripe Dashboard (include subscription cancellation).
-5. Create a CodeLens account, choose Pro, and use Stripe test card `4242 4242 4242 4242` with a future expiry and any valid CVC.
-
-**Access is granted only after a signed Stripe subscription webhook**, never from a checkout success URL. The server retrieves current Stripe subscription state and verifies the configured price ID. Listen for `customer.subscription.created`, `customer.subscription.updated`, and `customer.subscription.deleted`. Failed/unpaid/cancelled subscriptions return to Free; cancellation at period end preserves access while Stripe reports the subscription active. Existing data remains after downgrade.
-
-Use live keys and live price IDs only when you intend to collect real payments. The displayed pricing must match your configured Stripe prices. Taxes and legal/customer-support policies must be configured for your business before accepting live payments.
+*(In isolated local test harnesses where no Razorpay keys are provided and `DEMO_BILLING=true`, demo checkout remains available for non-production regression tests.)*
 
 ### Plan limits
 
