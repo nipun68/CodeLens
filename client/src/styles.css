@@ -1306,6 +1306,7 @@ select { background: var(--surface); color: var(--ink); border: 1px solid var(--
   .roadmap-card { padding: 22px; } .roadmap-card h2 { font-size: 19px; } .lesson-row { font-size: 11px; gap: 10px; } .overview-progress { min-width: 95px; }
   .billing-heading-art { width: 150px; } .billing-heading-art > svg:first-child { left: 51px; } .billing-heading-art > svg:nth-child(2) { right: 12px; } .billing-heading-art > span { font-size: 8px; }
   .pricing-card { padding: 24px; } .pro-plan { padding-top: 53px; } .recommended-badge { display: none; } .pricing-card > p { font-size: 11px; } .pricing-card .feature-list li { font-size: 11px; } .plan-footnote { font-size: 9px; }
+  .pricing-grid { grid-template-columns: 1fr; max-width: 560px; }
   .pricing-reassurance { gap: 19px; font-size: 9px; } .pricing-reassurance > span { gap: 5px; }
   .faq-section { grid-template-columns: 1fr 1.5fr; gap: 25px; } .faq-section h2 { font-size: 21px; } .faq-section .faq-item > button { font-size: 12px; }
 }
