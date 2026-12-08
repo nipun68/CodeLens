@@ -1,7 +1,8 @@
 import jwt from 'jsonwebtoken';
 import { randomBytes } from 'node:crypto';
 import { streak } from '../seed.js';
-import { getAccount, createAccount } from '../models/index.js';
+import { getBillingConfig } from '../config/billingConfig.js';
+import { buildEntitlementSummary } from '../services/entitlementService.js';
 
 export const secret = process.env.JWT_SECRET || randomBytes(48).toString('hex');
 export const production = process.env.NODE_ENV === 'production';
