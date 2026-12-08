@@ -13,7 +13,9 @@ import {
   helmetMiddleware,
   corsSecurityMiddleware,
   apiLimiter,
-  executionLimiter
+  executionLimiter,
+  checkoutLimiter,
+  webhookLimiter
 } from './securityMiddleware.js';
 
 import {
@@ -34,6 +36,8 @@ export {
   corsSecurityMiddleware,
   apiLimiter,
   executionLimiter,
+  checkoutLimiter,
+  webhookLimiter,
   apiNotFoundHandler,
   centralizedErrorHandler
 };
