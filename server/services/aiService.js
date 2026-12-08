@@ -278,3 +278,283 @@ export function validateAndNormalizeAiMessages(messages) {
         status: 400,
         code: 'AZURE_INVALID_REQUEST',
         category: 'PAYLOAD_VALIDATION_ERROR',
+        retryable: false,
+        expose: true
+      });
+    }
+    if (typeof msg.content !== 'string' || !msg.content.trim()) {
+      throw Object.assign(new Error(`Message content at index ${i} must be a non-empty string.`), {
+        status: 400,
+        code: 'INVALID_PROMPT',
+        category: 'PAYLOAD_VALIDATION_ERROR',
+        retryable: false,
+        expose: true
+      });
+    }
+    normalized.push({ role, content: msg.content.trim() });
+  }
+  return normalized;
+}
+
+function validateOptionalCompletionOptions({ responseFormat = null, tools = null, toolChoice = null } = {}) {
+  if (responseFormat !== null && responseFormat !== undefined) {
+    if (typeof responseFormat !== 'object' || !['text', 'json_object', 'json_schema'].includes(responseFormat.type)) {
+      throw Object.assign(new Error('responseFormat.type must be text, json_object, or json_schema.'), {
+        status: 400,
+        code: 'AZURE_INVALID_REQUEST',
+        category: 'PAYLOAD_VALIDATION_ERROR',
+        retryable: false,
+        expose: true
+      });
+    }
+    if (responseFormat.type === 'json_schema' && (!responseFormat.json_schema?.name || !responseFormat.json_schema?.schema)) {
+      throw Object.assign(new Error('responseFormat json_schema requires valid name and schema.'), {
+        status: 400,
+        code: 'AZURE_INVALID_REQUEST',
+        category: 'PAYLOAD_VALIDATION_ERROR',
+        retryable: false,
+        expose: true
+      });
+    }
+  }
+  if (tools !== null && tools !== undefined) {
+    if (!Array.isArray(tools) || tools.some(t => t?.type !== 'function' || !t?.function?.name)) {
+      throw Object.assign(new Error('Invalid tools definition: every tool must be type="function" with function.name.'), {
+        status: 400,
+        code: 'AZURE_INVALID_REQUEST',
+        category: 'PAYLOAD_VALIDATION_ERROR',
+        retryable: false,
+        expose: true
+      });
+    }
+  }
+  if (toolChoice !== null && toolChoice !== undefined && !tools?.length) {
+    throw Object.assign(new Error('toolChoice cannot be sent without valid tools definitions.'), {
+      status: 400,
+      code: 'AZURE_INVALID_REQUEST',
+      category: 'PAYLOAD_VALIDATION_ERROR',
+      retryable: false,
+      expose: true
+    });
+  }
+}
+
+export function buildSanitizedRequestPreview({ url, mode, modelDeployment, apiVersion, payload }) {
+  let hostPath = null;
+  try {
+    const p = new URL(url);
+    hostPath = `${p.host}${p.pathname}`;
+  } catch {
+    hostPath = '[invalid-url]';
+  }
+  return {
+    endpoint: hostPath,
+    mode,
+    apiVersion,
+    modelDeployment,
+    payloadKeys: Object.keys(payload || {}),
+    messageRoles: Array.isArray(payload?.messages) ? payload.messages.map(m => m.role) : undefined,
+    hasInput: Boolean(payload?.input),
+    tokenParam: payload?.max_completion_tokens !== undefined
+      ? { max_completion_tokens: payload.max_completion_tokens }
+      : payload?.max_output_tokens !== undefined
+        ? { max_output_tokens: payload.max_output_tokens }
+        : { max_tokens: payload?.max_tokens }
+  };
+}
+
+function getInitialCapabilityProfile(cfg) {
+  const cacheKey = `${cfg.endpoint}::${cfg.modelDeployment}`;
+  if (modelCapabilityCache.has(cacheKey)) {
+    return { ...modelCapabilityCache.get(cacheKey), cacheKey };
+  }
+
+  const isKnownReasoningName = /^(o1|o3|o4|gpt-5)/i.test(cfg.modelDeployment || '');
+  const useMaxCompletionTokens = cfg.tokenParamMode === 'max_completion_tokens'
+    ? true
+    : cfg.tokenParamMode === 'max_tokens'
+      ? false
+      : isKnownReasoningName;
+
+  const omitTemperature = cfg.temperatureMode === 'omit'
+    ? true
+    : cfg.temperatureMode === 'always'
+      ? false
+      : isKnownReasoningName;
+
+  const omitTopP = cfg.topPMode === 'omit'
+    ? true
+    : cfg.topPMode === 'always'
+      ? false
+      : (isKnownReasoningName || omitTemperature);
+
+  const reasoningEffort = ALLOWED_REASONING_EFFORTS.has(cfg.reasoningEffort)
+    ? cfg.reasoningEffort
+    : isKnownReasoningName
+      ? 'low'
+      : null;
+
+  return {
+    useMaxCompletionTokens,
+    omitTemperature,
+    omitTopP,
+    omitPenalties: isKnownReasoningName,
+    reasoningEffort,
+    omitReasoningEffort: cfg.reasoningEffort === 'none',
+    cacheKey
+  };
+}
+
+function buildCompletionPayload({ cfg, messages, temperature, requestedMaxTokens, profile, mode, responseFormat = null, tools = null, toolChoice = null }) {
+  if (mode === 'azure-responses') {
+    const sysText = messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => m.content).join('\n\n');
+    const inputMsgs = messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => ({ role: m.role, content: m.content }));
+    const respPayload = {
+      model: cfg.modelDeployment,
+      input: inputMsgs.length > 0 ? inputMsgs : [{ role: 'user', content: sysText || 'Hello' }],
+      max_output_tokens: requestedMaxTokens
+    };
+    if (sysText && inputMsgs.length > 0) {
+      respPayload.instructions = sysText;
+    }
+    if (!profile.omitReasoningEffort && profile.reasoningEffort) {
+      respPayload.reasoning = { effort: profile.reasoningEffort };
+    }
+    return respPayload;
+  }
+
+  const payload = {
+    messages
+  };
+
+  if (mode !== 'azure-openai') {
+    payload.model = cfg.modelDeployment;
+  }
+
+  if (profile.useMaxCompletionTokens) {
+    payload.max_completion_tokens = requestedMaxTokens;
+  } else {
+    payload.max_tokens = requestedMaxTokens;
+  }
+
+  if (!profile.omitTemperature && typeof temperature === 'number') {
+    payload.temperature = temperature;
+  }
+
+  if (!profile.omitTopP && !profile.omitTemperature && typeof cfg.topP === 'number') {
+    payload.top_p = cfg.topP;
+  }
+
+  if (!profile.omitReasoningEffort && profile.reasoningEffort && profile.useMaxCompletionTokens) {
+    payload.reasoning_effort = profile.reasoningEffort;
+  }
+
+  if (responseFormat) {
+    payload.response_format = responseFormat;
+  }
+
+  if (Array.isArray(tools) && tools.length > 0) {
+    payload.tools = tools;
+    if (toolChoice) payload.tool_choice = toolChoice;
+  }
+
+  return payload;
+}
+
+export function handleProviderError(error) {
+  if (!error) {
+    return Object.assign(new Error('AI service unavailable.'), { status: 503, code: 'AI_UNAVAILABLE', expose: true });
+  }
+  if (error.status && error.code) {
+    error.expose = true;
+    return error;
+  }
+
+  if (error.name === 'AbortError' || error.code === 'ABORT_ERR' || /timed out|timeout/i.test(error.message || '')) {
+    return Object.assign(new Error('Azure AI Foundry request timed out. Please try again.'), {
+      status: 504,
+      code: 'AI_TIMEOUT',
+      category: 'TIMEOUT',
+      retryable: true,
+      expose: true
+    });
+  }
+  if (error.httpStatus === 429) {
+    return Object.assign(new Error('AI service is currently rate-limited. Please wait a moment and try again.'), {
+      status: 429,
+      code: 'AI_RATE_LIMITED',
+      category: 'RATE_LIMITED',
+      retryable: true,
+      expose: true
+    });
+  }
+  if (error.httpStatus === 401 || error.httpStatus === 403) {
+    return Object.assign(new Error('AI provider authentication failed. Check server Foundry configuration.'), {
+      status: 503,
+      code: 'AI_AUTH_ERROR',
+      category: 'AUTH_ERROR',
+      retryable: false,
+      expose: true
+    });
+  }
+  if (error.httpStatus === 404 || /DeploymentNotFound|ModelNotFound|deployment/i.test(error.providerCode || '')) {
+    return Object.assign(new Error('Configured Azure AI Foundry deployment was not found or is unavailable.'), {
+      status: 503,
+      code: 'AI_DEPLOYMENT_INVALID',
+      category: 'DEPLOYMENT_NOT_FOUND',
+      retryable: false,
+      expose: true
+    });
+  }
+  if (error.code === 'AI_CONTENT_FILTERED' || /content_filter|ResponsibleAIPolicyViolation|jailbreak/i.test(error.providerCode || '')) {
+    return Object.assign(new Error('Request or generated output was blocked by AI safety content filters.'), {
+      status: 400,
+      code: 'AI_CONTENT_FILTERED',
+      category: 'CONTENT_FILTERED',
+      retryable: false,
+      expose: true
+    });
+  }
+  if (error.httpStatus === 400) {
+    return Object.assign(new Error('Azure AI Foundry rejected the request parameters or payload format.'), {
+      status: 400,
+      code: 'AI_BAD_REQUEST',
+      category: 'PAYLOAD_VALIDATION_ERROR',
+      rejectedParam: error.providerParam || null,
+      providerCode: error.providerCode || null,
+      retryable: false,
+      expose: true
+    });
+  }
+  if (error.code === 'AI_MALFORMED_RESPONSE') {
+    return Object.assign(new Error('Received an invalid or empty response from the AI provider.'), {
+      status: 502,
+      code: 'AI_MALFORMED_RESPONSE',
+      category: 'MALFORMED_RESPONSE',
+      retryable: false,
+      expose: true
+    });
+  }
+  return Object.assign(new Error('AI assistant is temporarily unavailable. Please try again shortly.'), {
+    status: 503,
+    code: 'AI_UNAVAILABLE',
+    category: 'PROVIDER_UNAVAILABLE',
+    retryable: true,
+    expose: true
+  });
+}
+
+const usageAuditLog = [];
+const telemetryAggregates = {
+  totalRequests: 0,
+  okCount: 0,
+  errorCount: 0,
+  totalInputTokens: 0,
+  totalOutputTokens: 0,
+  totalReasoningTokens: 0,
+  totalCostUsd: 0,
+  totalLatencyMs: 0,
+  lastSuccessAt: null,
+  lastErrorAt: null,
+  lastErrorCode: null,
+  byAssistant: {}
