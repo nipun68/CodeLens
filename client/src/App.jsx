@@ -4,7 +4,7 @@ import {
   Menu, ChevronDown, PanelLeftClose, PanelLeftOpen, ArrowUpRight, X,
   CheckCircle2, AlertCircle, LogOut, Search, Mail, Sparkles, ArrowRight,
   Command, ShieldCheck, LayoutGrid, Binary, Settings, KeyRound, Shield, Lock, RotateCcw,
-  Upload, Camera, Trash2, Check
+  Upload, Camera, Trash2, Check, Bot, Briefcase
 } from 'lucide-react';
 import { api } from './api.js';
 import { Avatar, Brand, Button, Field, Modal, ProgressBar, GoogleIcon, GithubIcon, LinkedinIcon } from './components.jsx';
@@ -16,6 +16,9 @@ import Progress from './pages/Progress.jsx';
 import Snippets from './pages/Snippets.jsx';
 import Roadmap from './pages/Roadmap.jsx';
 import Subscription from './pages/Subscription.jsx';
+import AiMentor from './pages/AiMentor.jsx';
+import CareerGoal from './pages/CareerGoal.jsx';
+import PaymentResult from './pages/PaymentResult.jsx';
 import Landing from './pages/Landing.jsx';
 import StudioWorkspace from './pages/StudioWorkspace.jsx';
 import NotFound from './pages/NotFound.jsx';
@@ -23,19 +26,24 @@ import OtpVerificationModal from './components/OtpVerificationModal.jsx';
 import ResetPasswordModal from './components/ResetPasswordModal.jsx';
 import PasswordInput from './components/PasswordInput.jsx';
 import PasswordStrengthMeter from './components/PasswordStrengthMeter.jsx';
+import XyzHelpWidget from './components/XyzHelpWidget.jsx';
 
 const navigation = [
   { id: 'workspace', label: 'Workspace', icon: Code2, group: 'navigate' },
   { id: 'templates', label: 'Templates', icon: LayoutGrid, group: 'navigate' },
   { id: 'algorithms', label: 'Algorithms', icon: Binary, group: 'navigate' },
+  { id: 'mentor', label: 'AI Mentor', icon: Bot, group: 'navigate' },
+  { id: 'career', label: 'Career Goals', icon: Briefcase, group: 'navigate' },
   { id: 'checkin', label: 'Daily check-in', icon: Flame, group: 'navigate' },
   { id: 'progress', label: 'My progress', icon: UserRound, group: 'navigate' },
   { id: 'snippets', label: 'Saved snippets', icon: Terminal, group: 'workspace' },
   { id: 'roadmap', label: 'Learning roadmap', icon: Target, group: 'workspace' },
+  { id: 'subscription', label: 'Plans & billing', icon: Crown, group: 'workspace' },
 ];
 
 const route = () => {
-  const hash = location.hash.slice(1);
+  const hash = location.hash.slice(1).split('?')[0];
+  if (location.pathname === '/billing' || hash === 'payment-result' || hash === 'billing') return 'payment-result';
   if (hash === 'studio') return 'studio';
   if (navigation.some(n => n.id === hash)) return hash;
   if (['landing', 'how-it-works'].includes(hash) || !location.hash) return 'landing';
