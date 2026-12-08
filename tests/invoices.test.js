@@ -180,3 +180,185 @@ test('Invoices, Tax Breakdown, Historical Immutability, PDF Generation & Email R
   const firstAttempt = await sendInvoiceConfirmationEmail({
     account: userA,
     invoice: issued1.invoice,
+    transportOverride: mockTransport,
+    env: process.env
+  });
+  assert.equal(firstAttempt.sent, false);
+  assert.equal(firstAttempt.log.status, 'retrying');
+
+  // Make nextRetryAt due now and trigger retry
+  await saasStore.updateEmailDeliveryLog(firstAttempt.log.logId, { nextRetryAt: new Date(Date.now() - 1000) });
+  const retries = await retryPendingInvoiceEmails({ transportOverride: mockTransport, env: process.env });
+  assert.equal(retries.length, 1);
+  assert.equal(retries[0].status, 'sent');
+  assert.equal(retries[0].attempt, 2);
+
+  // 6. Credit note preserves original historical snapshot amounts
+  const cn = await issueCreditNoteForRefund({ order, transaction: tx, account: userA, reason: 'User cancelled', env: process.env });
+  assert.equal(cn.created, true);
+  assert.equal(cn.invoice.type, 'credit_note');
+  assert.equal(cn.invoice.totalMinor, -49900);
+  const originalReloaded = await saasStore.getInvoiceByNumber(issued1.invoice.invoiceNumber);
+  assert.equal(originalReloaded.totalMinor, 49900);
+  assert.equal(originalReloaded.status, 'REFUNDED');
+});
+
+test('One-Page A4 PDF Rendering, Discounts, Tax Modes, International Buyers, Email Resend & Ownership HTTP Routes', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'codelens-invoice-v2-'));
+  const prevEnv = { ...process.env };
+  process.env.MONGODB_URI = '';
+  process.env.DATA_FILE = path.join(dir, 'state.json');
+  process.env.INVOICE_STORAGE_DIR = path.join(dir, 'invoices');
+
+  t.after(async () => {
+    Object.assign(process.env, prevEnv);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await connectStore();
+
+  // A. Exclusive tax mode + discount before tax + cess invariant check
+  const exclusiveGst = computeTaxBreakdown({
+    totalMinor: 19900,
+    baseSubtotalMinor: 20000,
+    discountMinor: 5000, // taxable = 15000
+    sellerConfig: {
+      isGstTaxInvoiceEligible: true,
+      businessGstin: '27TESTGSTIN0001Z5',
+      taxRatePercent: 18,
+      taxCessPercent: 1,
+      taxMode: 'exclusive',
+      businessState: 'Maharashtra',
+      businessCountry: 'IN',
+      taxSacCode: '998314'
+    },
+    buyerDetails: { state: 'Maharashtra', country: 'IN' },
+    currency: 'INR'
+  });
+  assert.equal(exclusiveGst.taxableMinor, 15000);
+  assert.equal(exclusiveGst.discountMinor, 5000);
+  assert.equal(exclusiveGst.cgstMinor, 1350);
+  assert.equal(exclusiveGst.sgstMinor, 1350);
+  assert.equal(exclusiveGst.cessMinor, 150);
+  assert.equal(exclusiveGst.totalTaxMinor, 2850);
+  assert.equal(exclusiveGst.taxableMinor + exclusiveGst.totalTaxMinor, exclusiveGst.totalMinor);
+  assert.equal(exclusiveGst.totalMinor, 17850);
+
+  // B. International non-India customer receives zero-rated / no Indian GST
+  const intlBuyer = computeTaxBreakdown({
+    totalMinor: 49900,
+    sellerConfig: {
+      isGstTaxInvoiceEligible: true,
+      businessGstin: '27TESTGSTIN0001Z5',
+      taxRatePercent: 18,
+      businessState: 'Maharashtra',
+      businessCountry: 'IN',
+      taxSacCode: '998314'
+    },
+    buyerDetails: { country: 'US', state: 'California' },
+    currency: 'USD'
+  });
+  assert.equal(intlBuyer.taxApplied, false);
+  assert.equal(intlBuyer.regime, 'EXPORT_ZERO_RATED');
+  assert.equal(intlBuyer.totalTaxMinor, 0);
+  assert.equal(intlBuyer.totalMinor, 49900);
+
+  // C. PDF renders on STRICTLY 1 A4 page even with long customer name, address, GST, Razorpay IDs, and discount
+  const gstEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    BUSINESS_NAME: 'CodeLens',
+    BUSINESS_LEGAL_NAME: 'CodeLens Technologies Private Limited',
+    BUSINESS_ADDRESS: '910 Innovation Towers, Bandra Kurla Complex, Mumbai 400051',
+    BUSINESS_STATE: 'Maharashtra',
+    BUSINESS_STATE_CODE: '27',
+    BUSINESS_COUNTRY: 'IN',
+    BUSINESS_GSTIN: '27TESTGSTIN0001Z5',
+    TAX_ENABLED: 'true',
+    TAX_RATE_PERCENT: '18',
+    TAX_MODE: 'inclusive',
+    TAX_SAC_CODE: '998314',
+    BUSINESS_WEBSITE: 'https://codelens.app',
+    FRONTEND_URL: 'https://codelens.app',
+    BUSINESS_SUPPORT_EMAIL: 'codelens044@gmail.com',
+    INVOICE_STORAGE_DIR: path.join(dir, 'invoices')
+  };
+
+  const alice = await createAccount({ email: 'alice-pdf@example.com', name: 'Alice' });
+  const bob = await createAccount({ email: 'bob-pdf@example.com', name: 'Bob' });
+
+  const longOrder = {
+    orderId: 'CL-ORD-LONG-1001',
+    razorpayOrderId: 'order_RzpLongOrderId9988776655',
+    accountId: alice._id,
+    planId: 'pro_max_monthly',
+    tier: 'pro_max',
+    interval: 'monthly',
+    provider: 'razorpay',
+    amountMinor: 49900,
+    discountMinor: 5000,
+    currency: 'INR',
+    providerSessionId: 'order_RzpLongOrderId9988776655',
+    planSnapshot: { name: 'CodeLens Pro Max (Monthly)', version: '2026.1' },
+    billingDetails: {
+      name: 'Sri Venkata Subramanya Narasimha Murthy Chandrasekharan Enterprise Solutions LLP',
+      email: 'alice-pdf@example.com',
+      address: 'Floor 14, Prestige Tech Park, Outer Ring Road, Bellandur',
+      state: 'Karnataka',
+      country: 'IN',
+      gstin: '29TESTCUSTGSTN1Z9'
+    }
+  };
+  const longTx = {
+    transactionId: 'tx-long-1',
+    razorpayPaymentId: 'pay_RzpLongPaymentId11223344',
+    providerPaymentId: 'pay_RzpLongPaymentId11223344',
+    providerReference: 'pay_RzpLongPaymentId11223344',
+    metadata: { paymentMethod: 'upi' }
+  };
+
+  const issued = await issueInvoiceForVerifiedPayment({
+    order: longOrder,
+    transaction: longTx,
+    account: alice,
+    periodStart: new Date('2026-12-01T00:00:00Z'),
+    periodEnd: new Date('2027-01-01T00:00:00Z'),
+    env: gstEnv
+  });
+  assert.equal(issued.created, true);
+  assert.equal(issued.invoice.razorpayOrderId, 'order_RzpLongOrderId9988776655');
+  assert.equal(issued.invoice.razorpayPaymentId, 'pay_RzpLongPaymentId11223344');
+  assert.equal(issued.invoice.paymentMethod, 'upi');
+
+  // Verify A4 single-page invariant
+  assert.equal(countPdfPages(issued.pdfBuffer), 1, 'Standard GST invoice with long fields must fit on exactly 1 A4 page');
+  const extractedText = extractPdfText(issued.pdfBuffer);
+  assert.match(extractedText, new RegExp(issued.invoice.invoiceNumber));
+  assert.match(extractedText, /TAX INVOICE/);
+  assert.match(extractedText, /Razorpay/);
+  assert.match(extractedText, /pay_RzpLongPaymentId11223344/);
+  assert.match(extractedText, /Thank you for subscribing to CodeLens!/);
+  assert.match(extractedText, /codelens044@gmail\.com/);
+  assert.match(extractedText, /https:\/\/codelens\.app/);
+  assert.doesNotMatch(extractedText, /undefined|NaN/);
+
+  // Also check standard non-GST INR Pro ₹199 receipt renders on strictly 1 page
+  const proReceiptBuf = await renderInvoicePdfBuffer({
+    invoiceNumber: 'CL-RCPT-202612-0099',
+    type: 'receipt',
+    status: 'PAID',
+    issuedAt: new Date('2026-12-08T00:00:00Z'),
+    billingPeriodStart: new Date('2026-12-08T00:00:00Z'),
+    billingPeriodEnd: new Date('2027-01-08T00:00:00Z'),
+    sellerSnapshot: { businessName: 'CodeLens', businessLegalName: 'CodeLens', supportEmail: 'codelens044@gmail.com' },
+    buyerSnapshot: { name: 'Standard Builder', email: 'builder@example.com' },
+    planSnapshot: { name: 'CodeLens Pro (Monthly)', interval: 'monthly' },
+    lineItems: [{ description: 'CodeLens Pro (Monthly)', planName: 'CodeLens Pro', quantity: 1, amountMinor: 19900 }],
+    subtotalMinor: 19900,
+    discountMinor: 0,
+    taxableMinor: 19900,
+    taxBreakdown: { taxApplied: false, regime: 'NONE', totalTaxMinor: 0 },
+    totalMinor: 19900,
+    currency: 'INR',
+    paymentGateway: 'razorpay',
+    razorpayOrderId: 'order_Pro199',
