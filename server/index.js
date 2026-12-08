@@ -7,14 +7,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // MVC Architectural Layers
-import { connectStore, isMongoConnected } from './models/index.js';
+import { connectStore, isMongoConnected, saasStore } from './models/index.js';
 import { setStorageMode } from './controllers/healthController.js';
-import { handleWebhook } from './controllers/billingController.js';
+import { handleWebhook, handleRazorpayWebhook } from './controllers/billingController.js';
 import { createApiRouter } from './routes/index.js';
+import { getPlansConfig } from './config/plans.js';
+import { getBillingConfig, assertRazorpayConfig } from './config/billingConfig.js';
+import { validateStartupEnv } from './config/envValidation.js';
+import { initTelemetry, getTelemetryStatus, telemetryService } from './services/telemetryService.js';
 import {
   helmetMiddleware,
   corsSecurityMiddleware,
   apiLimiter,
+  webhookLimiter,
   extractSession,
   apiNotFoundHandler,
   centralizedErrorHandler,
@@ -23,6 +28,7 @@ import {
 } from './middleware/index.js';
 
 // Environment & Security Validation
+const startupEnvCheck = validateStartupEnv(process.env);
 if (production && (!process.env.JWT_SECRET || secret.length < 32 || secret.includes('replace-this'))) {
   throw new Error('Set a strong JWT_SECRET before deploying.');
 }
