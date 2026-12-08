@@ -386,7 +386,7 @@ export const resendInvoice = async (req, res, next) => {
 export const createPortalSession = async (req, res, stripe, appUrl) => {
   const account = await getAccount(req.accountId);
   if (!account) fail('Account not found.', 401);
-  if (!stripe || !account.stripeCustomerId) fail('No Stripe billing account found.', 400);
+  if (!stripe || !account.stripeCustomerId) fail('Billing portal is not available for Razorpay subscriptions; cancel or manage directly in Plans & billing.', 400);
   const session = await stripe.billingPortal.sessions.create({
     customer: account.stripeCustomerId,
     return_url: `${appUrl}/#subscription`
@@ -396,8 +396,15 @@ export const createPortalSession = async (req, res, stripe, appUrl) => {
 
 export const cancelDemoSubscription = async (req, res, stripe, demoBilling) => {
   const { account } = await mutateAccount(req.accountId, a => {
-    if (!a.state.subscription.demo) fail('Use the billing portal to manage a paid subscription.');
-    a.state.subscription = { plan: 'free', status: 'inactive', interval: 'monthly', demo: false };
+    if (!a.state.subscription.demo) fail('Use Plans & billing to manage a paid subscription.');
+    a.state.subscription = { plan: 'free', status: 'inactive', interval: 'monthly', demo: false, provider: 'none' };
   });
-  res.json(publicAccount(account, stripe, demoBilling));
+  await saasStore.upsertUserSubscription(req.accountId, {
+    planId: 'free',
+    tier: 'free',
+    status: 'inactive',
+    provider: 'none',
+    cancelAtPeriodEnd: false
+  });
+  res.json(await publicAccountWithEntitlements(account, stripe, demoBilling));
 };
