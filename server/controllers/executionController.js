@@ -1,13 +1,47 @@
 import { randomUUID } from 'node:crypto';
 import { executeWithJudge0 } from '../services/executionService.js';
+import { getAccount } from '../models/index.js';
+import { buildEntitlementSummary, requireFeatureEntitlement } from '../services/entitlementService.js';
 import { fail } from '../middleware/authMiddleware.js';
 
 const RUNTIME_VERSIONS = Object.freeze({
-  python: 'Python 3.12 (Judge0 Sandbox)',
-  java: 'OpenJDK 21 (Judge0 Sandbox)',
+  python: 'Python 3.13 (Judge0 Sandbox)',
+  java: 'OpenJDK 17 (Judge0 Sandbox)',
   cpp: 'GCC 14 (C++17, Judge0 Sandbox)',
-  javascript: 'Node.js 20 (Judge0 Sandbox)'
+  javascript: 'Node.js 22 (Judge0 Sandbox)'
 });
+
+function sanitizeTraceForEntitlements(trace, entitlements) {
+  if (!trace || !Array.isArray(trace.steps)) return trace;
+  const features = entitlements?.features || {};
+  const maxSteps = Math.max(50, Number(features.maxTraceSteps || 150));
+  const callStackUnlocked = Boolean(features.callStackVisualization);
+  const memoryUnlocked = Boolean(features.memoryVisualization);
+
+  const originalStepCount = trace.steps.length;
+  const truncatedByPlan = originalStepCount > maxSteps;
+  const slicedSteps = trace.steps.slice(0, maxSteps).map(step => {
+    const next = { ...step };
+    if (!callStackUnlocked) {
+      next.callStack = [];
+      delete next.stackFrames;
+    }
+    if (!memoryUnlocked) {
+      delete next.memory;
+    }
+    return next;
+  });
+
+  return {
+    ...trace,
+    steps: slicedSteps,
+    totalSteps: slicedSteps.length,
+    originalStepCount,
+    truncatedByPlan,
+    callStackLocked: !callStackUnlocked,
+    memoryLocked: !memoryUnlocked
+  };
+}
 
 export const executeCode = async (req, res) => {
   const source = req.body.source;
