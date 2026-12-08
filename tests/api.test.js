@@ -13,7 +13,7 @@ test('End-to-end API workflows, persistence, plan limits, and account isolation'
   const port = reservation.address().port;
   await new Promise(resolve => reservation.close(resolve));
   let server;
-  const env = { ...process.env, PORT: String(port), MONGODB_URI: '', JWT_SECRET: 'test-secret-only-for-isolated-api-tests', NODE_ENV: 'test', DATA_FILE: path.join(directory, 'state.json'), DEMO_BILLING: 'true', STRIPE_SECRET_KEY: '', APP_URL: `http://localhost:${port}`, JUDGE0_URL: '' };
+  const env = { ...process.env, PORT: String(port), MONGODB_URI: '', JWT_SECRET: 'test-secret-only-for-isolated-api-tests', NODE_ENV: 'test', DATA_FILE: path.join(directory, 'state.json'), DEMO_BILLING: 'true', RAZORPAY_ENABLED: 'false', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', STRIPE_SECRET_KEY: '', APP_URL: `http://localhost:${port}`, JUDGE0_URL: '' };
   const start = () => new Promise((resolve, reject) => {
     server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = ''; const timeout = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
