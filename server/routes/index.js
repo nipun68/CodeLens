@@ -6,6 +6,7 @@ import { createSnippetRouter } from './snippetRoutes.js';
 import executionRoutes from './executionRoutes.js';
 import { createAnalyzeRouter } from './analyzeRoutes.js';
 import { createBillingRouter } from './billingRoutes.js';
+import { createAiRouter } from './aiRoutes.js';
 import { getSentEmailLog } from '../email.js';
 import {
   secret,
@@ -13,13 +14,15 @@ import {
   fail,
   text,
   token,
-  publicAccount
+  publicAccount,
+  publicAccountWithEntitlements
 } from '../middleware/authMiddleware.js';
 
 export const createApiRouter = ({
   stripe = null,
   demoBilling = true,
-  appUrl = 'http://localhost:5173'
+  appUrl = process.env.FRONTEND_URL || process.env.APP_URL || (production ? '' : 'http://localhost:5173'),
+  apiBaseUrl = process.env.BACKEND_URL || process.env.API_BASE_URL || appUrl
 } = {}) => {
   const router = Router();
 
@@ -31,7 +34,8 @@ export const createApiRouter = ({
     secret,
     production,
     appUrl,
-    publicAccount: (a) => publicAccount(a, stripe, demoBilling),
+    apiBaseUrl,
+    publicAccount: (a) => publicAccountWithEntitlements(a, stripe, demoBilling),
     token,
     fail,
     text
@@ -50,8 +54,11 @@ export const createApiRouter = ({
   // Code analysis routes
   router.use(createAnalyzeRouter({ stripe, demoBilling }));
 
-  // Billing & Stripe subscription routes
+  // Billing & Razorpay subscription routes
   router.use(createBillingRouter({ stripe, demoBilling, appUrl }));
+
+  // Azure AI Foundry, XYZ Help Bot, AI Mentor, Career Goal Mode & Entitlements
+  router.use(createAiRouter());
 
   // Test helpers (only mounted in test environment)
   if (process.env.NODE_ENV === 'test') {
