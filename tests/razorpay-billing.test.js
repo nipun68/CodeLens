@@ -592,3 +592,201 @@ test('Razorpay HTTP Endpoints, Webhook Signature/Idempotency, Config Validation 
 
     // 3. Verify guest/client cannot bypass /api/payments/verify with forged signature
     const badVerify = await alice('/payments/verify', 'POST', {
+      orderId: 'CL-ORD-NONEXISTENT',
+      razorpay_order_id: 'order_123',
+      razorpay_payment_id: 'pay_123',
+      razorpay_signature: 'forged'
+    });
+    assert.equal(badVerify.status, 404);
+  });
+
+  await t.test('Production startup validation rejects missing Razorpay secrets and accepts complete HTTPS config', () => {
+    const prodMissing = validateStartupEnv({
+      NODE_ENV: 'production',
+      JWT_SECRET: 'a-very-strong-random-secret-key-at-least-32-chars',
+      MONGODB_URI: 'mongodb+srv://u:p@c.mongodb.net/codelens',
+      FRONTEND_URL: 'https://codelens.app',
+      BACKEND_URL: 'https://api.codelens.app',
+      RAZORPAY_ENABLED: 'true',
+      RAZORPAY_KEY_ID: 'rzp_live_123456',
+      RAZORPAY_KEY_SECRET: '',
+      RAZORPAY_WEBHOOK_SECRET: ''
+    });
+    assert.equal(prodMissing.valid, false);
+    assert.ok(prodMissing.errors.some(e => e.includes('RAZORPAY_KEY_SECRET')));
+    assert.ok(prodMissing.errors.some(e => e.includes('RAZORPAY_WEBHOOK_SECRET')));
+
+    assert.throws(
+      () => assertRazorpayConfig({ NODE_ENV: 'production', RAZORPAY_ENABLED: 'true' }, { requireWebhookSecret: true }),
+      err => err.status === 503 && err.code === 'RAZORPAY_NOT_CONFIGURED'
+    );
+
+    const cfgLive = getBillingConfig({
+      NODE_ENV: 'production',
+      RAZORPAY_KEY_ID: 'rzp_live_ABC123',
+      RAZORPAY_KEY_SECRET: 'sec_live_123',
+      RAZORPAY_WEBHOOK_SECRET: 'wh_live_123'
+    });
+    assert.equal(cfgLive.razorpay.mode, 'live');
+    assert.equal(cfgLive.razorpay.configured, true);
+    assert.equal(cfgLive.demoBilling, false);
+
+    const checkOk = validateRazorpayConfig({
+      NODE_ENV: 'production',
+      FRONTEND_URL: 'https://codelens.app',
+      BACKEND_URL: 'https://api.codelens.app',
+      RAZORPAY_ENABLED: 'true',
+      RAZORPAY_KEY_ID: 'rzp_live_ABC123',
+      RAZORPAY_KEY_SECRET: 'sec_live_123',
+      RAZORPAY_WEBHOOK_SECRET: 'wh_live_123'
+    });
+    assert.equal(checkOk.valid, true);
+  });
+});
+
+test('Razorpay Webhook Lifecycle: payment.authorized, payment.captured, idempotent retry, payment.failed & refund.processed', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'codelens-rzp-wh-'));
+  const prevEnv = { ...process.env };
+  const testEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    MONGODB_URI: '',
+    DATA_FILE: path.join(dir, 'state.json'),
+    INVOICE_STORAGE_DIR: path.join(dir, 'invoices'),
+    JWT_SECRET: 'razorpay-wh-test-jwt-secret-32-chars-min',
+    DEMO_BILLING: 'false',
+    RAZORPAY_ENABLED: 'true',
+    RAZORPAY_KEY_ID: 'rzp_test_WhSuite01',
+    RAZORPAY_KEY_SECRET: 'rzp_test_wh_key_sec_123456',
+    RAZORPAY_WEBHOOK_SECRET: 'rzp_test_wh_secret_789012',
+    BILLING_CURRENCY: 'INR',
+    PRO_MONTHLY_PRICE_INR: '199',
+    PRO_MONTHLY_PRICE_MINOR: '19900',
+    PRO_MAX_MONTHLY_PRICE_INR: '499',
+    PRO_MAX_MONTHLY_PRICE_MINOR: '49900',
+    EMAIL_FROM: '',
+    GMAIL_APP_PASSWORD: ''
+  };
+  Object.assign(process.env, testEnv);
+
+  t.after(async () => {
+    Object.assign(process.env, prevEnv);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await connectStore();
+  const user = await createAccount({ email: 'wh-user@example.com', emailVerified: true });
+  const sdkClient = createMockSdkClient();
+
+  const { order } = await createRazorpayOrder({ account: user, planId: 'pro_monthly', env: testEnv, sdkClient });
+
+  // 1. payment.authorized -> PROCESSING only, user remains Free
+  const authWh = signRazorpayWebhook({
+    event: 'payment.authorized',
+    payload: {
+      payment: {
+        entity: {
+          id: 'pay_wh_auth_1',
+          order_id: order.razorpayOrderId,
+          amount: 19900,
+          currency: 'INR',
+          status: 'authorized',
+          notes: { internalOrderId: order.orderId }
+        }
+      }
+    }
+  }, testEnv.RAZORPAY_WEBHOOK_SECRET, 'evt_auth_1');
+
+  const authRes = await processRazorpayWebhook({ rawBody: authWh.rawBody, headers: authWh.headers, env: testEnv, sdkClient });
+  assert.equal(authRes.status, 'PROCESSING');
+  assert.equal((await buildEntitlementSummary(user._id)).plan, 'free');
+
+  // 2. payment.captured -> SUCCESS, activates Pro & issues invoice
+  const capPayload = {
+    event: 'payment.captured',
+    payload: {
+      payment: {
+        entity: {
+          id: 'pay_wh_auth_1',
+          order_id: order.razorpayOrderId,
+          amount: 19900,
+          currency: 'INR',
+          status: 'captured',
+          method: 'upi',
+          acquirer_data: { upi_transaction_id: 'UPI999888777' },
+          notes: { internalOrderId: order.orderId }
+        }
+      }
+    }
+  };
+  const capWh = signRazorpayWebhook(capPayload, testEnv.RAZORPAY_WEBHOOK_SECRET, 'evt_cap_1');
+  const capRes = await processRazorpayWebhook({ rawBody: capWh.rawBody, headers: capWh.headers, env: testEnv, sdkClient });
+  assert.equal(capRes.status, 'SUCCESS');
+  assert.equal(capRes.duplicate, false);
+  assert.ok(capRes.invoiceNumber);
+  assert.equal((await buildEntitlementSummary(user._id)).plan, 'pro');
+
+  // 3. Exact replay of evt_cap_1 -> deduplicated
+  const replay1 = await processRazorpayWebhook({ rawBody: capWh.rawBody, headers: capWh.headers, env: testEnv, sdkClient });
+  assert.equal(replay1.duplicate, true);
+
+  // 4. order.paid with DIFFERENT event id -> duplicate terminal guard, no second invoice
+  const orderPaidWh = signRazorpayWebhook({
+    event: 'order.paid',
+    payload: {
+      order: { entity: { id: order.razorpayOrderId, status: 'paid', notes: { internalOrderId: order.orderId } } },
+      payment: capPayload.payload.payment
+    }
+  }, testEnv.RAZORPAY_WEBHOOK_SECRET, 'evt_order_paid_2');
+  const orderPaidRes = await processRazorpayWebhook({ rawBody: orderPaidWh.rawBody, headers: orderPaidWh.headers, env: testEnv, sdkClient });
+  assert.equal(orderPaidRes.duplicate, true);
+  assert.equal((await saasStore.listInvoicesByAccount(user._id)).length, 1);
+
+  // 5. refund.processed -> downgrades user back to Free and issues Credit Note
+  const refundWh = signRazorpayWebhook({
+    event: 'refund.processed',
+    payload: {
+      refund: {
+        entity: {
+          id: 'rfnd_rzp_1',
+          payment_id: 'pay_wh_auth_1',
+          order_id: order.razorpayOrderId,
+          amount: 19900,
+          status: 'processed',
+          notes: { reason: 'Customer requested refund' }
+        }
+      }
+    }
+  }, testEnv.RAZORPAY_WEBHOOK_SECRET, 'evt_refund_1');
+  const refRes = await processRazorpayWebhook({ rawBody: refundWh.rawBody, headers: refundWh.headers, env: testEnv, sdkClient });
+  assert.equal(refRes.status, 'REFUNDED');
+  assert.ok(refRes.creditNoteNumber);
+  assert.equal((await buildEntitlementSummary(user._id)).plan, 'free');
+
+  // 6. payment.failed & cancellation checks on fresh order
+  const failUser = await createAccount({ email: 'wh-fail@example.com', emailVerified: true });
+  const { order: failOrder } = await createRazorpayOrder({ account: failUser, planId: 'pro_monthly', env: testEnv, sdkClient });
+  const failWh = signRazorpayWebhook({
+    event: 'payment.failed',
+    payload: {
+      payment: {
+        entity: {
+          id: 'pay_wh_fail_1',
+          order_id: failOrder.razorpayOrderId,
+          amount: 19900,
+          currency: 'INR',
+          status: 'failed',
+          error_description: 'UPI collect request declined by bank'
+        }
+      }
+    }
+  }, testEnv.RAZORPAY_WEBHOOK_SECRET, 'evt_fail_1');
+  const failRes = await processRazorpayWebhook({ rawBody: failWh.rawBody, headers: failWh.headers, env: testEnv, sdkClient });
+  assert.equal(failRes.status, 'FAILED');
+  assert.equal((await buildEntitlementSummary(failUser._id)).plan, 'free');
+
+  const { order: cancelOrd } = await createRazorpayOrder({ account: failUser, planId: 'pro_max_monthly', env: testEnv, sdkClient });
+  const cancelled = await cancelRazorpayOrder({ orderId: cancelOrd.orderId, accountId: failUser._id });
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.order.status, 'CANCELLED');
+});
