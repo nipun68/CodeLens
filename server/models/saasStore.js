@@ -249,3 +249,254 @@ export async function findActivePendingOrder(accountId, planId, expectedAmountIn
     }
     return true;
   };
+  if (isMongoConnected()) {
+    const query = {
+      accountId,
+      planId,
+      provider: 'razorpay',
+      status: { $in: activeStatuses },
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }]
+    };
+    if (expectedAmountInPaise !== null) query.amountMinor = Number(expectedAmountInPaise);
+    if (expectedCurrency) query.currency = String(expectedCurrency).toUpperCase();
+    const doc = await SubscriptionOrder.findOne(query).sort({ createdAt: -1 }).lean();
+    return matchesPricing(doc) ? doc : null;
+  }
+  const local = getLocalStore();
+  const nowMs = now.getTime();
+  return clone(
+    Object.values(local.subscriptionOrders)
+      .filter(o =>
+        o.accountId === accountId &&
+        o.planId === planId &&
+        o.provider === 'razorpay' &&
+        activeStatuses.includes(o.status) &&
+        matchesPricing(o) &&
+        (!o.expiresAt || new Date(o.expiresAt).getTime() > nowMs)
+      )
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0] || null
+  );
+}
+
+export async function listOrdersByAccount(accountId) {
+  if (!accountId) return [];
+  if (isMongoConnected()) {
+    return SubscriptionOrder.find({ accountId }).sort({ createdAt: -1 }).lean();
+  }
+  const local = getLocalStore();
+  return clone(
+    Object.values(local.subscriptionOrders)
+      .filter(o => o.accountId === accountId)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+  );
+}
+
+export async function updateSubscriptionOrder(orderId, updates, allowedFromStatuses = null, appendDeliveryId = null) {
+  return withResourceLock(`order:${orderId}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      const filter = { orderId };
+      if (Array.isArray(allowedFromStatuses) && allowedFromStatuses.length > 0) {
+        filter.status = { $in: allowedFromStatuses };
+      }
+      const updateOp = { $set: { ...updates, updatedAt: now } };
+      if (appendDeliveryId) {
+        updateOp.$addToSet = { webhookDeliveryIds: appendDeliveryId };
+      }
+      return SubscriptionOrder.findOneAndUpdate(
+        filter,
+        updateOp,
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.subscriptionOrders[orderId];
+    if (!existing) return null;
+    if (Array.isArray(allowedFromStatuses) && allowedFromStatuses.length > 0) {
+      if (!allowedFromStatuses.includes(existing.status)) return null;
+    }
+    Object.assign(existing, updates, { updatedAt: now.toISOString() });
+    if (appendDeliveryId) {
+      const set = new Set(existing.webhookDeliveryIds || []);
+      set.add(appendDeliveryId);
+      existing.webhookDeliveryIds = Array.from(set);
+    }
+    await persistLocalStore();
+    return clone(existing);
+  });
+}
+
+// ============================================================================
+// 4. PAYMENT TRANSACTIONS
+// ============================================================================
+
+export async function createPaymentTransaction(tx) {
+  const now = new Date();
+  const basePaise = tx.baseAmountPaise ?? tx.amountMinor;
+  const doc = {
+    _id: tx.transactionId || randomUUID(),
+    transactionId: tx.transactionId || `tx-${randomUUID()}`,
+    orderId: tx.orderId,
+    accountId: tx.accountId,
+    workspaceId: tx.workspaceId || null,
+    provider: tx.provider,
+    merchantId: tx.merchantId || null,
+    providerPaymentId: tx.providerPaymentId || null,
+    razorpayOrderId: tx.razorpayOrderId || null,
+    razorpayPaymentId: tx.razorpayPaymentId || null,
+    razorpayRefundId: tx.razorpayRefundId || null,
+    providerReference: tx.providerReference || null,
+    amountMinor: tx.amountMinor,
+    amountInRupees: tx.amountInRupees ?? (Number.isFinite(tx.amountMinor) ? Number((tx.amountMinor / 100).toFixed(2)) : null),
+    amountInPaise: tx.amountInPaise ?? tx.amountMinor,
+    baseAmountPaise: basePaise,
+    payableAmountPaise: tx.payableAmountPaise ?? basePaise,
+    currency: tx.currency,
+    status: tx.status || 'CREATED',
+    gatewayStatus: tx.gatewayStatus || null,
+    webhookDeliveryIds: tx.webhookDeliveryIds || [],
+    stateHistory: tx.stateHistory || [{ status: tx.status || 'CREATED', at: now.toISOString(), reason: 'Initial' }],
+    failureReason: tx.failureReason || null,
+    refundAmountMinor: tx.refundAmountMinor || 0,
+    refundReason: tx.refundReason || null,
+    metadata: tx.metadata || {},
+    paidAt: tx.paidAt || null
+  };
+  if (isMongoConnected()) {
+    const created = await PaymentTransaction.create(doc);
+    return created.toObject();
+  }
+  const local = getLocalStore();
+  local.paymentTransactions[doc.transactionId] = {
+    ...doc,
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString()
+  };
+  await persistLocalStore();
+  return clone(local.paymentTransactions[doc.transactionId]);
+}
+
+export async function getTransactionByOrder(orderId) {
+  if (!orderId) return null;
+  if (isMongoConnected()) {
+    return PaymentTransaction.findOne({ orderId }).sort({ createdAt: -1 }).lean();
+  }
+  const local = getLocalStore();
+  const list = Object.values(local.paymentTransactions)
+    .filter(t => t.orderId === orderId)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return clone(list[0] || null);
+}
+
+export async function updatePaymentTransaction(transactionId, updates, historyEntry = null, appendDeliveryId = null) {
+  return withResourceLock(`tx:${transactionId}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      const updateOp = { $set: { ...updates, updatedAt: now } };
+      if (historyEntry) updateOp.$push = { stateHistory: historyEntry };
+      if (appendDeliveryId) updateOp.$addToSet = { webhookDeliveryIds: appendDeliveryId };
+      return PaymentTransaction.findOneAndUpdate({ transactionId }, updateOp, { new: true, lean: true });
+    }
+    const local = getLocalStore();
+    const existing = local.paymentTransactions[transactionId];
+    if (!existing) return null;
+    Object.assign(existing, updates, { updatedAt: now.toISOString() });
+    if (historyEntry) {
+      existing.stateHistory = [...(existing.stateHistory || []), historyEntry];
+    }
+    if (appendDeliveryId) {
+      const set = new Set(existing.webhookDeliveryIds || []);
+      set.add(appendDeliveryId);
+      existing.webhookDeliveryIds = Array.from(set);
+    }
+    await persistLocalStore();
+    return clone(existing);
+  });
+}
+
+// ============================================================================
+// 5. WEBHOOK EVENTS (IDEMPOTENCY & REPLAY GUARD)
+// ============================================================================
+
+export async function claimWebhookDelivery({ provider, deliveryId, eventType, orderId, providerPaymentId, signatureVerified, payloadHash }) {
+  const key = `${provider}:${deliveryId}`;
+  return withResourceLock(`wh:${key}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      try {
+        const doc = await WebhookEvent.create({
+          _id: key,
+          provider,
+          deliveryId,
+          eventType,
+          orderId: orderId || null,
+          providerPaymentId: providerPaymentId || null,
+          signatureVerified: Boolean(signatureVerified),
+          payloadHash,
+          status: 'RECEIVED',
+          receivedAt: now
+        });
+        return { claimed: true, event: doc.toObject() };
+      } catch (err) {
+        if (err.code === 11000) {
+          const existing = await WebhookEvent.findOne({ provider, deliveryId }).lean();
+          return { claimed: false, existing };
+        }
+        throw err;
+      }
+    }
+    const local = getLocalStore();
+    if (local.webhookEvents[key]) {
+      return { claimed: false, existing: clone(local.webhookEvents[key]) };
+    }
+    const doc = {
+      _id: key,
+      provider,
+      deliveryId,
+      eventType,
+      orderId: orderId || null,
+      providerPaymentId: providerPaymentId || null,
+      signatureVerified: Boolean(signatureVerified),
+      payloadHash,
+      status: 'RECEIVED',
+      error: null,
+      receivedAt: now.toISOString(),
+      processedAt: null
+    };
+    local.webhookEvents[key] = doc;
+    await persistLocalStore();
+    return { claimed: true, event: clone(doc) };
+  });
+}
+
+export async function markWebhookEvent(provider, deliveryId, updates) {
+  const key = `${provider}:${deliveryId}`;
+  return withResourceLock(`wh:${key}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      return WebhookEvent.findOneAndUpdate(
+        { provider, deliveryId },
+        { $set: { ...updates, processedAt: now } },
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.webhookEvents[key];
+    if (!existing) return null;
+    Object.assign(existing, updates, { processedAt: now.toISOString() });
+    await persistLocalStore();
+    return clone(existing);
+  });
+}
+
+// ============================================================================
+// 6. AI USAGE (ATOMIC CONCURRENCY-SAFE QUOTA ENFORCEMENT)
+// ============================================================================
+
+export async function getAiUsageRecord(accountId, assistantType, periodKey) {
+  const key = `${accountId}:${assistantType}:${periodKey}`;
+  if (isMongoConnected()) {
+    return AiUsage.findOne({ accountId, assistantType, periodKey }).lean();
+  }
+  const local = getLocalStore();
+  return clone(local.aiUsage[key] || null);
