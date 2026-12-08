@@ -800,3 +800,271 @@ export async function processRazorpayWebhook({
       }
       await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'PROCESSED' });
       return { received: true, orderId: order.orderId, status: PAYMENT_STATUS.REFUND_PENDING };
+    }
+
+    if (eventType === 'refund.processed') {
+      assertValidPaymentTransition(order.status, PAYMENT_STATUS.REFUNDED);
+      const refundReason = refundEntity?.notes?.reason || 'Subscription refunded';
+      const refundAmountMinor = Number(refundEntity?.amount || order.amountMinor);
+      await saasStore.updateSubscriptionOrder(
+        order.orderId,
+        { status: PAYMENT_STATUS.REFUNDED, gatewayStatus: 'refunded' },
+        null,
+        deliveryId
+      );
+      if (tx) {
+        await saasStore.updatePaymentTransaction(
+          tx.transactionId,
+          {
+            status: PAYMENT_STATUS.REFUNDED,
+            gatewayStatus: 'refunded',
+            razorpayRefundId: refundEntity?.id || tx.razorpayRefundId || null,
+            refundAmountMinor,
+            refundReason
+          },
+          { status: PAYMENT_STATUS.REFUNDED, at: new Date().toISOString(), reason: refundReason },
+          deliveryId
+        );
+      }
+
+      await saasStore.upsertUserSubscription(order.accountId, {
+        planId: 'free',
+        tier: 'free',
+        status: 'refunded',
+        cancelAtPeriodEnd: false,
+        cancelledAt: new Date()
+      });
+
+      const { account } = await mutateAccount(order.accountId, a => {
+        a.state.subscription = {
+          plan: 'free',
+          status: 'refunded',
+          interval: 'monthly',
+          demo: false,
+          provider: 'razorpay',
+          id: order.orderId
+        };
+      });
+
+      const cn = await issueCreditNoteForRefund({
+        order,
+        transaction: tx,
+        account,
+        reason: refundReason,
+        env
+      });
+
+      await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'PROCESSED' });
+      return {
+        received: true,
+        orderId: order.orderId,
+        status: PAYMENT_STATUS.REFUNDED,
+        creditNoteNumber: cn.invoice?.invoiceNumber
+      };
+    }
+
+    // Acknowledge unrecognized non-failing informational events safely without state mutation
+    await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'PROCESSED' });
+    return { received: true, ignored: true, eventType, orderId: order.orderId, status: order.status };
+  } catch (err) {
+    await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'FAILED', error: err.message });
+    throw err;
+  }
+}
+
+export async function getAuthorizedOrder(
+  orderIdOrRazorpayId,
+  accountId,
+  { syncGateway = false, env = process.env, sdkClient = null, emailTransportOverride = null } = {}
+) {
+  let order = await saasStore.getOrderByIdOrPaymentId(orderIdOrRazorpayId);
+  if (!order || order.accountId !== accountId) {
+    throw Object.assign(new Error('Order not found.'), { status: 404 });
+  }
+  let tx = await saasStore.getTransactionByOrder(order.orderId);
+
+  if (
+    [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PROCESSING].includes(order.status) &&
+    order.expiresAt &&
+    new Date(order.expiresAt).getTime() <= Date.now()
+  ) {
+    order = (await saasStore.updateSubscriptionOrder(order.orderId, {
+      status: PAYMENT_STATUS.EXPIRED,
+      gatewayStatus: 'expired',
+      failureReason: 'Checkout session expired'
+    })) || order;
+    if (tx) {
+      tx = (await saasStore.updatePaymentTransaction(
+        tx.transactionId,
+        { status: PAYMENT_STATUS.EXPIRED, gatewayStatus: 'expired', failureReason: 'Checkout session expired' },
+        { status: PAYMENT_STATUS.EXPIRED, at: new Date().toISOString(), reason: 'Checkout session expired' }
+      )) || tx;
+    }
+  } else if (
+    syncGateway &&
+    order.provider === 'razorpay' &&
+    order.razorpayOrderId &&
+    [PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PROCESSING].includes(order.status)
+  ) {
+    try {
+      const billingCfg = getBillingConfig(env);
+      if (billingCfg.razorpay.configured || sdkClient) {
+        const provider = createRazorpayProvider(env, sdkClient);
+        const remote = await provider.getPaymentStatus({ razorpayOrderId: order.razorpayOrderId });
+        if (remote.status === 'SUCCESS' && remote.payment) {
+          const paymentCheck = await provider.verifyPayment({
+            order,
+            payload: {
+              razorpayOrderId: order.razorpayOrderId,
+              razorpayPaymentId: remote.payment.id,
+              gatewayPaymentEntity: remote.payment
+            },
+            requireSignature: false
+          });
+          if (paymentCheck.valid) {
+            const activation = await activateVerifiedPaymentForOrder({
+              order,
+              tx,
+              paymentCheck,
+              env,
+              emailTransportOverride,
+              reason: 'Reconciled from authoritative Razorpay order status'
+            });
+            order = activation.order || order;
+            tx = activation.transaction || tx;
+          }
+        } else if (remote.status === 'FAILED') {
+          order = (await saasStore.updateSubscriptionOrder(order.orderId, {
+            status: PAYMENT_STATUS.FAILED,
+            gatewayStatus: remote.gatewayStatus || 'failed'
+          })) || order;
+          if (tx) {
+            tx = (await saasStore.updatePaymentTransaction(
+              tx.transactionId,
+              { status: PAYMENT_STATUS.FAILED, gatewayStatus: remote.gatewayStatus || 'failed' },
+              { status: PAYMENT_STATUS.FAILED, at: new Date().toISOString(), reason: 'Synced failed Razorpay payment status' }
+            )) || tx;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal gateway reconciliation error; return authoritative stored order
+    }
+  }
+
+  const invoice =
+    (await saasStore.getInvoiceByOrderAndType(order.orderId, 'invoice')) ||
+    (await saasStore.getInvoiceByOrderAndType(order.orderId, 'receipt'));
+  return { order, transaction: tx, invoice };
+}
+
+export async function verifyAndReconcilePaymentStatus({
+  paymentIdOrOrderId,
+  accountId,
+  env = process.env,
+  sdkClient = null,
+  emailTransportOverride = null
+}) {
+  return getAuthorizedOrder(paymentIdOrOrderId, accountId, {
+    syncGateway: true,
+    env,
+    sdkClient,
+    emailTransportOverride
+  });
+}
+
+export async function cancelRazorpayOrder({ orderId, accountId }) {
+  const order = await saasStore.getSubscriptionOrder(orderId);
+  if (!order || order.accountId !== accountId) {
+    throw Object.assign(new Error('Order not found.'), { status: 404 });
+  }
+  if (order.status === PAYMENT_STATUS.CANCELLED) {
+    return { order, cancelled: true, alreadyCancelled: true };
+  }
+  if (![PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PROCESSING].includes(order.status)) {
+    throw Object.assign(new Error(`Cannot cancel order in ${order.status} state.`), {
+      status: 409,
+      code: 'INVALID_STATE_TRANSITION',
+      expose: true
+    });
+  }
+
+  const updatedOrder = await saasStore.updateSubscriptionOrder(
+    order.orderId,
+    { status: PAYMENT_STATUS.CANCELLED },
+    [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PROCESSING]
+  );
+  const tx = await saasStore.getTransactionByOrder(order.orderId);
+  if (tx) {
+    await saasStore.updatePaymentTransaction(
+      tx.transactionId,
+      { status: PAYMENT_STATUS.CANCELLED, failureReason: 'Cancelled by user' },
+      { status: PAYMENT_STATUS.CANCELLED, at: new Date().toISOString(), reason: 'Cancelled by user' }
+    );
+  }
+  return { order: updatedOrder || order, cancelled: true };
+}
+
+export async function getAuthoritativeSubscription(accountId) {
+  const account = await getAccount(accountId);
+  if (!account) throw Object.assign(new Error('Account not found.'), { status: 401 });
+  const [subscription, entitlements, orders] = await Promise.all([
+    getSubscriptionStatus(account),
+    buildEntitlementSummary(account),
+    saasStore.listOrdersByAccount(accountId)
+  ]);
+  return {
+    subscription,
+    entitlements,
+    recentOrders: orders.slice(0, 10)
+  };
+}
+
+export async function cancelPaidSubscriptionService({ accountId, immediate = false }) {
+  const sub = await saasStore.getUserSubscription(accountId);
+  const account = await getAccount(accountId);
+  if (!account) throw Object.assign(new Error('Account not found.'), { status: 401 });
+
+  if (!sub || !['pro', 'pro_max'].includes(sub.tier)) {
+    throw Object.assign(new Error('No active paid subscription to cancel.'), { status: 400 });
+  }
+
+  const now = new Date();
+  if (immediate) {
+    await saasStore.upsertUserSubscription(accountId, {
+      planId: 'free',
+      tier: 'free',
+      status: 'cancelled',
+      cancelAtPeriodEnd: false,
+      cancelledAt: now
+    });
+    const { account: updated } = await mutateAccount(accountId, a => {
+      a.state.subscription = { plan: 'free', status: 'cancelled', interval: 'monthly', demo: false };
+    });
+    return { account: updated, immediate: true };
+  }
+
+  await saasStore.upsertUserSubscription(accountId, {
+    cancelAtPeriodEnd: true,
+    cancelledAt: now
+  });
+  const { account: updated } = await mutateAccount(accountId, a => {
+    a.state.subscription = {
+      ...a.state.subscription,
+      cancelAtPeriodEnd: true
+    };
+  });
+  return { account: updated, immediate: false };
+}
+
+export default {
+  getPlansCatalog,
+  createRazorpayOrder,
+  verifyRazorpayCheckoutPayment,
+  processRazorpayWebhook,
+  getAuthorizedOrder,
+  verifyAndReconcilePaymentStatus,
+  cancelRazorpayOrder,
+  getAuthoritativeSubscription,
+  cancelPaidSubscriptionService
+};
