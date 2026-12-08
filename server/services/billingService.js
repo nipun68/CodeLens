@@ -265,3 +265,271 @@ export async function createRazorpayOrder({
         subStatus.tier === selectedPlan.tier ||
         (subStatus.tier === 'pro_max' && selectedPlan.tier === 'pro');
       if (sameOrHigherActive) {
+        throw Object.assign(
+          new Error(`You already have an active ${subStatus.planName || 'paid'} subscription. Manage or cancel it first.`),
+          {
+            status: 409,
+            code: 'ALREADY_SUBSCRIBED',
+            expose: true
+          }
+        );
+      }
+    }
+
+    const buildSessionFromOrder = (ord) => {
+      const ordPaise = ord.amountInPaise ?? ord.amountMinor;
+      return {
+        provider: 'razorpay',
+        mode: billingCfg.razorpay.mode,
+        keyId: billingCfg.razorpay.keyId,
+        razorpayOrderId: ord.razorpayOrderId || ord.providerSessionId,
+        providerSessionId: ord.razorpayOrderId || ord.providerSessionId,
+        amountInRupees: ord.amountInRupees ?? Number((ordPaise / 100).toFixed(2)),
+        amountInPaise: ordPaise,
+        amountMinor: ordPaise,
+        currency: ord.currency,
+        planId: ord.planId,
+        tier: ord.tier,
+        interval: ord.interval,
+        planName: ord.planSnapshot?.name || selectedPlan.name,
+        prefill: {
+          name: ord.billingDetails?.name || account.state?.profile?.name || 'CodeLens User',
+          email: account.email
+        }
+      };
+    };
+
+    if (idempotencyKey) {
+      const existingOrder = await saasStore.findOrderByIdempotencyKey(account._id, idempotencyKey);
+      if (
+        existingOrder &&
+        existingOrder.provider === 'razorpay' &&
+        existingOrder.razorpayOrderId &&
+        existingOrder.planId === selectedPlan.planId &&
+        Number(existingOrder.amountInPaise ?? existingOrder.amountMinor) === authoritativePaise
+      ) {
+        return {
+          order: existingOrder,
+          session: buildSessionFromOrder(existingOrder),
+          reused: true
+        };
+      }
+    }
+
+    // Only reuse pending order if planId, currency, AND exact paise amount match current authoritative pricing
+    const activePending = await saasStore.findActivePendingOrder(
+      account._id,
+      selectedPlan.planId,
+      authoritativePaise,
+      selectedPlan.currency
+    );
+    if (activePending && activePending.razorpayOrderId) {
+      return {
+        order: activePending,
+        session: buildSessionFromOrder(activePending),
+        reused: true
+      };
+    }
+
+    const orderId = `CL-ORD-${Date.now()}-${randomUUID().slice(0, 8)}`;
+    const provider = createRazorpayProvider(env, sdkClient);
+
+    const pendingOrder = await saasStore.createSubscriptionOrder({
+      orderId,
+      accountId: account._id,
+      workspaceId: workspaceId || account._id,
+      planId: selectedPlan.planId,
+      tier: selectedPlan.tier,
+      interval: effectiveInterval,
+      amountMinor: authoritativePaise,
+      amountInRupees: authoritativeRupees,
+      amountInPaise: authoritativePaise,
+      baseAmountPaise: authoritativePaise,
+      payableAmountPaise: authoritativePaise,
+      currency: selectedPlan.currency,
+      provider: 'razorpay',
+      status: PAYMENT_STATUS.CREATED,
+      idempotencyKey: idempotencyKey || null,
+      planSnapshot: {
+        planId: selectedPlan.planId,
+        tier: selectedPlan.tier,
+        name: selectedPlan.name,
+        amountInRupees: authoritativeRupees,
+        amountInPaise: authoritativePaise,
+        priceMinor: authoritativePaise,
+        currency: selectedPlan.currency,
+        interval: selectedPlan.interval,
+        version: selectedPlan.version
+      },
+      billingDetails: {
+        name: String(billingDetails.name || account.state?.profile?.name || 'CodeLens User').slice(0, 120),
+        email: account.email,
+        address: String(billingDetails.address || '').slice(0, 240),
+        state: String(billingDetails.state || '').slice(0, 80),
+        gstin: String(billingDetails.gstin || '').slice(0, 20)
+      }
+    });
+
+    const tx = await saasStore.createPaymentTransaction({
+      orderId,
+      accountId: account._id,
+      workspaceId: workspaceId || account._id,
+      provider: 'razorpay',
+      amountMinor: authoritativePaise,
+      amountInRupees: authoritativeRupees,
+      amountInPaise: authoritativePaise,
+      baseAmountPaise: authoritativePaise,
+      payableAmountPaise: authoritativePaise,
+      currency: selectedPlan.currency,
+      status: PAYMENT_STATUS.CREATED,
+      stateHistory: [{ status: PAYMENT_STATUS.CREATED, at: new Date().toISOString(), reason: 'Order initialized' }]
+    });
+
+    try {
+      const session = await provider.createCheckoutSession({
+        order: pendingOrder,
+        customer: {
+          name: pendingOrder.billingDetails.name,
+          email: account.email
+        }
+      });
+
+      const updatedOrder = await saasStore.updateSubscriptionOrder(orderId, {
+        status: PAYMENT_STATUS.PENDING,
+        gatewayStatus: session.gatewayStatus || 'created',
+        razorpayOrderId: session.razorpayOrderId,
+        providerSessionId: session.razorpayOrderId,
+        gatewayMetadata: session.gatewayMetadata || {},
+        expiresAt: session.expiresAt
+      });
+
+      await saasStore.updatePaymentTransaction(
+        tx.transactionId,
+        {
+          status: PAYMENT_STATUS.PENDING,
+          gatewayStatus: session.gatewayStatus || 'created',
+          razorpayOrderId: session.razorpayOrderId,
+          providerPaymentId: session.razorpayOrderId
+        },
+        { status: PAYMENT_STATUS.PENDING, at: new Date().toISOString(), reason: `Razorpay order created (${session.mode})` }
+      );
+
+      return {
+        order: updatedOrder,
+        session: buildSessionFromOrder(updatedOrder),
+        reused: false
+      };
+    } catch (err) {
+      await saasStore.updateSubscriptionOrder(orderId, { status: PAYMENT_STATUS.FAILED, failureReason: err.message });
+      await saasStore.updatePaymentTransaction(
+        tx.transactionId,
+        { status: PAYMENT_STATUS.FAILED, failureReason: err.message },
+        { status: PAYMENT_STATUS.FAILED, at: new Date().toISOString(), reason: err.message }
+      );
+      throw err;
+    }
+  });
+}
+
+/**
+ * Verifies Razorpay Checkout signature + fetches & validates payment status from Razorpay API,
+ * prevents cross-user/replay tampering, activates subscription, and issues invoice PDF.
+ */
+export async function verifyRazorpayCheckoutPayment({
+  accountId,
+  orderId = null,
+  razorpayOrderId,
+  razorpayPaymentId,
+  razorpaySignature,
+  env = process.env,
+  sdkClient = null,
+  emailTransportOverride = null
+}) {
+  assertRazorpayConfig(env);
+
+  if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+    throw Object.assign(
+      new Error('razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.'),
+      { status: 400, code: 'MISSING_VERIFICATION_FIELDS', expose: true }
+    );
+  }
+
+  let order = orderId
+    ? await saasStore.getSubscriptionOrder(orderId)
+    : await saasStore.findOrderByProviderSession(razorpayOrderId);
+
+  if (!order && razorpayOrderId) {
+    order = await saasStore.findOrderByProviderSession(razorpayOrderId);
+  }
+
+  if (!order || order.accountId !== accountId) {
+    throw Object.assign(new Error('Order not found.'), { status: 404, code: 'ORDER_NOT_FOUND' });
+  }
+
+  if (order.provider !== 'razorpay') {
+    throw Object.assign(new Error('Legacy non-Razorpay orders cannot be verified with Razorpay.'), {
+      status: 400,
+      code: 'UNSUPPORTED_ORDER_PROVIDER'
+    });
+  }
+
+  if (order.razorpayOrderId !== razorpayOrderId) {
+    throw Object.assign(new Error('Razorpay order ID does not match internal order.'), {
+      status: 400,
+      code: 'ORDER_MISMATCH'
+    });
+  }
+
+  return withResourceLock(`verify:${order.orderId}`, async () => {
+    const freshOrder = await saasStore.getSubscriptionOrder(order.orderId);
+    const existingByPayment = await saasStore.findOrderByRazorpayPaymentId(razorpayPaymentId);
+    if (existingByPayment && existingByPayment.orderId !== freshOrder.orderId) {
+      throw Object.assign(new Error('This Razorpay payment ID is already associated with another order.'), {
+        status: 409,
+        code: 'PAYMENT_REPLAY_DETECTED'
+      });
+    }
+
+    const provider = createRazorpayProvider(env, sdkClient);
+    const paymentCheck = await provider.verifyPayment({
+      order: freshOrder,
+      payload: {
+        razorpayOrderId,
+        razorpayPaymentId,
+        razorpaySignature
+      },
+      requireSignature: true
+    });
+
+    if (!paymentCheck.valid) {
+      throw Object.assign(new Error(paymentCheck.reason || 'Razorpay payment verification failed.'), {
+        status: 400,
+        code: 'PAYMENT_VERIFICATION_FAILED',
+        expose: true
+      });
+    }
+
+    if (freshOrder.status === PAYMENT_STATUS.SUCCESS) {
+      const tx = await saasStore.getTransactionByOrder(freshOrder.orderId);
+      const invoice =
+        (await saasStore.getInvoiceByOrderAndType(freshOrder.orderId, 'invoice')) ||
+        (await saasStore.getInvoiceByOrderAndType(freshOrder.orderId, 'receipt'));
+      const account = await getAccount(accountId);
+      return {
+        verified: true,
+        duplicate: true,
+        order: freshOrder,
+        transaction: tx,
+        invoice,
+        account
+      };
+    }
+
+    // Do not activate a non-completed order if its pricing is stale compared to active plan pricing
+    const currentPlan = resolvePlanBySelection(freshOrder.planId || freshOrder.tier, freshOrder.interval, env);
+    if (currentPlan && Number(freshOrder.amountInPaise ?? freshOrder.amountMinor) !== Number(currentPlan.amountInPaise ?? currentPlan.priceMinor)) {
+      await saasStore.updateSubscriptionOrder(freshOrder.orderId, {
+        status: PAYMENT_STATUS.EXPIRED,
+        failureReason: 'Order expired due to plan pricing update'
+      });
+      throw Object.assign(new Error('Plan pricing has changed since this order was created. Please start a fresh checkout.'), {
