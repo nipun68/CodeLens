@@ -88,8 +88,174 @@ export const handleWebhook = async (req, res, next, stripe) => {
   }
 };
 
-export const createCheckoutSession = async (req, res, stripe, demoBilling, appUrl) => {
-  const interval = req.body.interval;
+function formatRazorpayOrderResponse(result) {
+  const amountInPaise = result.order.amountInPaise ?? result.order.amountMinor;
+  const amountInRupees = result.order.amountInRupees ?? Number((amountInPaise / 100).toFixed(2));
+  return {
+    provider: 'razorpay',
+    mode: result.session.mode,
+    keyId: result.session.keyId,
+    orderId: result.order.orderId,
+    razorpayOrderId: result.order.razorpayOrderId,
+    status: result.order.status,
+    amountInRupees,
+    amountInPaise,
+    amountMinor: amountInPaise,
+    amount: amountInPaise,
+    currency: result.order.currency,
+    planId: result.order.planId,
+    tier: result.order.tier,
+    interval: result.order.interval,
+    planName: result.session.planName,
+    prefill: result.session.prefill,
+    reused: Boolean(result.reused)
+  };
+}
+
+/**
+ * POST /api/payments/create-order
+ */
+export const createRazorpayOrderController = async (req, res, next) => {
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) fail('Account not found.', 401);
+
+    const clientAmount =
+      req.body?.amount ??
+      req.body?.amountInRupees ??
+      req.body?.amountInPaise ??
+      req.body?.amountMinor ??
+      req.body?.price;
+
+    const result = await createRazorpayOrder({
+      account,
+      planId: req.body?.planId || null,
+      plan: req.body?.plan || null,
+      tier: req.body?.tier || null,
+      interval: req.body?.interval || 'monthly',
+      workspaceId: req.body?.workspaceId || null,
+      billingDetails: req.body?.billingDetails || {},
+      idempotencyKey: req.headers['idempotency-key'] || req.body?.idempotencyKey || null,
+      clientAmount,
+      clientCurrency: req.body?.currency
+    });
+
+    return res.status(result.reused ? 200 : 201).json(formatRazorpayOrderResponse(result));
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/payments/verify
+ */
+export const verifyRazorpayPaymentController = async (req, res, next) => {
+  try {
+    const {
+      orderId = null,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature
+    } = req.body || {};
+
+    const data = await verifyRazorpayCheckoutPayment({
+      accountId: req.accountId,
+      orderId,
+      razorpayOrderId: razorpay_order_id || razorpayOrderId,
+      razorpayPaymentId: razorpay_payment_id || razorpayPaymentId,
+      razorpaySignature: razorpay_signature || razorpaySignature
+    });
+
+    const refreshedAccount = data.account || (await getAccount(req.accountId));
+    return res.json({
+      verified: true,
+      duplicate: Boolean(data.duplicate),
+      order: data.order,
+      transaction: data.transaction,
+      invoice: data.invoice,
+      emailDelivery: data.emailDelivery || null,
+      account: await publicAccountWithEntitlements(refreshedAccount)
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/payments/webhook
+ */
+export const handleRazorpayWebhook = async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(400).json({ error: 'Raw JSON request body is required for webhook verification.', code: 'INVALID_WEBHOOK_BODY' });
+    }
+    const result = await processRazorpayWebhook({
+      rawBody: req.body,
+      headers: req.headers
+    });
+    res.status(200).json(result);
+  } catch (error) {
+    if (error.status && error.status < 500) {
+      return res.status(error.status).json({ error: error.message, code: error.code || 'WEBHOOK_ERROR' });
+    }
+    next(error);
+  }
+};
+
+/**
+ * GET /api/payments/status/:orderId
+ */
+export const getRazorpayPaymentStatus = async (req, res, next) => {
+  try {
+    const syncGateway = req.query?.sync !== '0' && req.query?.sync !== 'false';
+    const data = await getAuthorizedOrder(req.params.orderId, req.accountId, { syncGateway });
+    res.json({
+      orderId: data.order.orderId,
+      razorpayOrderId: data.order.razorpayOrderId || data.order.providerSessionId,
+      provider: data.order.provider,
+      paymentStatus: data.order.status,
+      gatewayStatus: data.order.gatewayStatus || data.order.status,
+      currency: data.order.currency,
+      amountMinor: data.order.amountMinor,
+      paidAt: data.order.paidAt || null,
+      subscriptionActive: data.order.status === 'SUCCESS',
+      order: data.order,
+      transaction: data.transaction,
+      invoice: data.invoice
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const createCheckoutSession = async (req, res, stripe, demoBilling) => {
+  const billingCfg = getBillingConfig();
+  const requestedProvider = req.body?.provider;
+
+  if (requestedProvider === 'payport') {
+    fail('PayPort payment gateway has been retired. Use Razorpay checkout instead.', 410);
+  }
+
+  if (requestedProvider === 'razorpay' || (billingCfg.razorpay.configured && requestedProvider !== 'demo')) {
+    const account = await getAccount(req.accountId);
+    if (!account) fail('Account not found.', 401);
+    const result = await createRazorpayOrder({
+      account,
+      planId: req.body?.planId || null,
+      plan: req.body?.plan || null,
+      tier: req.body?.tier || null,
+      interval: req.body?.interval || 'monthly',
+      workspaceId: req.body?.workspaceId || null,
+      billingDetails: req.body?.billingDetails || {},
+      idempotencyKey: req.headers['idempotency-key'] || req.body?.idempotencyKey || null
+    });
+    return res.status(result.reused ? 200 : 201).json(formatRazorpayOrderResponse(result));
+  }
+
+  const interval = req.body.interval || (req.body.planId?.endsWith('_yearly') ? 'yearly' : req.body.planId ? 'monthly' : undefined);
   if (!['monthly', 'yearly'].includes(interval)) {
     fail('Choose monthly or yearly billing.');
   }
@@ -99,10 +265,36 @@ export const createCheckoutSession = async (req, res, stripe, demoBilling, appUr
       fail('Confirm that this is a demo subscription. No payment is collected.');
     }
     const { account } = await mutateAccount(req.accountId, a => {
-      a.state.subscription = { plan: 'pro', status: 'active', interval, demo: true };
+      a.state.subscription = { plan: 'pro', status: 'active', interval, demo: true, provider: 'demo' };
     });
-    return res.json({ account: publicAccount(account, stripe, demoBilling), demo: true });
+    await saasStore.upsertUserSubscription(req.accountId, {
+      planId: interval === 'yearly' ? 'pro_yearly' : 'pro_monthly',
+      tier: 'pro',
+      status: 'active',
+      interval,
+      provider: 'demo',
+      cancelAtPeriodEnd: false,
+      currentPeriodStart: new Date(),
+      currentPeriodEnd: null
+    });
+    return res.json({
+      account: await publicAccountWithEntitlements(account, stripe, demoBilling),
+      demo: true
+    });
   }
+
+  fail('Razorpay is not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env to enable checkout.', 503);
+};
+
+export const getOrderStatus = async (req, res, next) => {
+  try {
+    const syncGateway = req.query?.sync === '1' || req.query?.sync === 'true';
+    const data = await getAuthorizedOrder(req.params.orderId, req.accountId, { syncGateway });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+};
 
   if (!stripe) {
     fail('Payments are not configured. Add your Stripe keys to enable subscriptions.', 503);
