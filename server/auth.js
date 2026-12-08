@@ -402,7 +402,11 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         code: resetCode
       });
 
-      res.json(genericResponse);
+      res.json({
+        success: true,
+        accountFound: true,
+        message: 'Password reset instructions and a 6-digit recovery code have been sent to your email.'
+      });
     } catch (err) {
       next(err);
     }
@@ -419,6 +423,13 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
       const codeInput = req.body.code ? String(req.body.code).trim() : null;
       const newPassword = text(req.body.newPassword || req.body.password, 'New password', 128);
       validatePasswordPolicy(newPassword, req.body.confirmPassword);
+
+      if (emailInput) {
+        const targetAccount = await findAccount('email', emailInput);
+        if (!targetAccount) {
+          fail('No account found with this email address. Please check your email or create an account.', 404);
+        }
+      }
 
       let resetRecord = null;
 
@@ -539,7 +550,7 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
       maxAge: 10 * 60 * 1000
     });
 
-    const redirectUri = `${appUrl}/api/auth/google/callback`;
+    const redirectUri = resolveOAuthCallbackUrl('google', 'GOOGLE_CALLBACK_URL');
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` + new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -566,7 +577,7 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         return res.redirect(`${appUrl}/#landing?oauthError=Invalid%20OAuth%20state%20verification`);
       }
 
-      const redirectUri = `${appUrl}/api/auth/google/callback`;
+      const redirectUri = resolveOAuthCallbackUrl('google', 'GOOGLE_CALLBACK_URL');
       const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -667,7 +678,7 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
       maxAge: 10 * 60 * 1000
     });
 
-    const redirectUri = `${appUrl}/api/auth/github/callback`;
+    const redirectUri = resolveOAuthCallbackUrl('github', 'GITHUB_CALLBACK_URL');
     const authUrl = `https://github.com/login/oauth/authorize?` + new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -803,7 +814,7 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
       maxAge: 10 * 60 * 1000
     });
 
-    const redirectUri = `${appUrl}/api/auth/linkedin/callback`;
+    const redirectUri = resolveOAuthCallbackUrl('linkedin', 'LINKEDIN_CALLBACK_URL');
     const authUrl = `https://www.linkedin.com/oauth/v2/authorization?` + new URLSearchParams({
       response_type: 'code',
       client_id: clientId,
@@ -828,7 +839,7 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         return res.redirect(`${appUrl}/#landing?oauthError=Invalid%20OAuth%20state%20verification`);
       }
 
-      const redirectUri = `${appUrl}/api/auth/linkedin/callback`;
+      const redirectUri = resolveOAuthCallbackUrl('linkedin', 'LINKEDIN_CALLBACK_URL');
       const tokenRes = await fetch('https://www.linkedin.com/oauth/v2/accessToken', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
