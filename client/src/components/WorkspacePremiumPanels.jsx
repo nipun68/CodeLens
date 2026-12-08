@@ -284,3 +284,290 @@ export function CallStackVisualizerView({
                 >
                   <div className="frame-icon"><Layers size={16} /></div>
                   <div className="frame-info">
+                    <strong>{titleText}</strong>
+                    <span>{fileName}: Line {fr.line || (isActive && activeLine) || '—'}</span>
+                    {fr.returnValue !== undefined && (
+                      <span className="frame-return-badge">return → {JSON.stringify(fr.returnValue)}</span>
+                    )}
+                  </div>
+                  <span className="frame-active-pill">
+                    {fr.status === 'returning' ? 'RETURN' : isActive ? 'ACTIVE' : 'CALLER'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {inspectedFrame && (
+            <div className="stack-frame-detail-card">
+              <div className="frame-detail-head">
+                <strong>Frame Inspector: {inspectedFrame.name}</strong>
+                <span>Line {inspectedFrame.line || activeLine || '—'}</span>
+              </div>
+              <div className="frame-detail-section">
+                <span className="algo-section-label">Arguments</span>
+                {Object.keys(inspectedFrame.args || {}).length === 0 ? (
+                  <p className="frame-empty-note">No arguments captured</p>
+                ) : (
+                  <div className="frame-kv-list">
+                    {Object.entries(inspectedFrame.args).map(([k, v]) => (
+                      <div key={k} className="frame-kv-row"><code>{k}</code><span>{JSON.stringify(v)}</span></div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="frame-detail-section">
+                <span className="algo-section-label">Local Variables</span>
+                {Object.keys(inspectedFrame.locals || {}).length === 0 ? (
+                  <p className="frame-empty-note">No locals captured in this frame</p>
+                ) : (
+                  <div className="frame-kv-list">
+                    {Object.entries(inspectedFrame.locals).map(([k, v]) => (
+                      <div key={k} className="frame-kv-row"><code>{k}</code><span>{typeof v === 'string' ? v : JSON.stringify(v)}</span></div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function MemoryVisualizerView({
+  hasExecuted,
+  executionStage,
+  isPro,
+  language,
+  languageLabel,
+  frames = [],
+  variables = {},
+  dataStructures = {},
+  memory = null,
+  onUpgrade
+}) {
+  if (!isPro) {
+    return (
+      <div className="tab-pane memory-pane">
+        <LockedFeatureCard
+          title="MEMORY ALLOCATION VISUALIZER"
+          badge="PRO"
+          description="Explore stack frames, heap objects, object references, pointer links, and allocation events as your program executes."
+          highlights={[
+            'Stack vs Heap layout synchronized with each step',
+            'Reference mapping across Arrays, Objects, Trees & Graphs',
+            'Language-accurate models (JS/Python logical refs, JVM identity, C++ pointers)'
+          ]}
+          onUpgrade={onUpgrade}
+        />
+      </div>
+    );
+  }
+
+  const modelLabels = {
+    javascript: 'JS Managed Heap (Logical Reference IDs)',
+    python: 'Python CPython Objects (id() & tracemalloc)',
+    java: 'JVM Heap (System.identityHashCode Logical Refs)',
+    cpp: 'C++17 Stack & Heap (Runtime uintptr_t Addresses)'
+  };
+
+  // Derive heap entries strictly from runtime memory payload or genuine captured data structures
+  const runtimeHeap = Array.isArray(memory?.heapObjects) && memory.heapObjects.length > 0
+    ? memory.heapObjects
+    : Object.values(dataStructures || {}).map((ds, idx) => ({
+        id: memory?.model ? `${ds.id}` : `Ref#${idx + 1}`,
+        label: ds.id,
+        type: ds.type,
+        size: Array.isArray(ds.snapshot) ? ds.snapshot.length : Object.keys(ds.snapshot || {}).length,
+        value: ds.snapshot
+      }));
+
+  const activeFrames = frames.length > 0
+    ? [...frames].reverse()
+    : Object.keys(variables || {}).length > 0
+      ? [{ name: 'main', locals: variables, status: 'active' }]
+      : [];
+
+  return (
+    <div className="tab-pane memory-pane">
+      <div className="pane-header">
+        <div>
+          <h3>Memory Allocation & References</h3>
+          <span className="memory-model-note">{modelLabels[language] || `${languageLabel} Logical Memory`}</span>
+        </div>
+        {memory?.currentBytes !== undefined && (
+          <span className="scope-tag">
+            {(memory.currentBytes / 1024).toFixed(1)} KB active
+            {memory.peakBytes ? ` / ${(memory.peakBytes / 1024).toFixed(1)} KB peak` : ''}
+          </span>
+        )}
+      </div>
+
+      {executionStage === 'compile_failed' ? (
+        <div className="tab-pane-empty compile-error-empty">
+          <div className="empty-icon error-icon"><AlertTriangle size={22} /></div>
+          <h4>No Memory Allocated</h4>
+          <p>Compilation failed before runtime initialization. Zero stack or heap allocations occurred.</p>
+        </div>
+      ) : !hasExecuted ? (
+        <div className="tab-pane-empty">
+          <div className="empty-icon"><Cpu size={22} /></div>
+          <h4>Memory Visualizer Idle</h4>
+          <p>Click <strong>Trace</strong> to inspect stack variables, heap allocations, and reference links.</p>
+        </div>
+      ) : (
+        <div className="memory-two-col">
+          {/* STACK COLUMN */}
+          <div className="memory-region-card">
+            <div className="memory-region-header">
+              <Layers size={15} />
+              <strong>STACK FRAMES</strong>
+              <span>{activeFrames.length} active</span>
+            </div>
+            <div className="memory-blocks-list">
+              {activeFrames.map((fr, idx) => (
+                <div key={idx} className={`memory-stack-frame ${idx === 0 ? 'is-top' : ''}`}>
+                  <div className="mem-frame-title">{fr.name}()</div>
+                  {Object.keys(fr.locals || {}).length === 0 ? (
+                    <div className="mem-empty-line">No stack locals</div>
+                  ) : (
+                    Object.entries(fr.locals).map(([k, v]) => (
+                      <div key={k} className="mem-var-line">
+                        <code>{k}</code>
+                        <span className={typeof v === 'string' && v.startsWith('-> Heap') ? 'mem-ptr-ref' : ''}>
+                          {typeof v === 'string' ? v : JSON.stringify(v)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* HEAP COLUMN */}
+          <div className="memory-region-card">
+            <div className="memory-region-header">
+              <Cpu size={15} />
+              <strong>HEAP / OBJECTS</strong>
+              <span>{runtimeHeap.length} tracked</span>
+            </div>
+            <div className="memory-blocks-list">
+              {runtimeHeap.length === 0 ? (
+                <div className="mem-empty-line" style={{ padding: 12 }}>
+                  Only stack primitives active at this step (no dynamic heap containers allocated).
+                </div>
+              ) : (
+                runtimeHeap.map((obj, idx) => (
+                  <div key={obj.id || idx} className={`memory-heap-block ${obj.freed ? 'is-freed' : ''}`}>
+                    <div className="mem-heap-head">
+                      <code className="mem-addr-pill">{obj.id}</code>
+                      <span>{obj.label ? `${obj.label} • ` : ''}{obj.type}</span>
+                      {obj.bytes ? <small>{obj.bytes} B</small> : (obj.size !== undefined ? <small>{obj.size} items</small> : null)}
+                    </div>
+                    <pre className="mem-heap-val">{JSON.stringify(obj.value)}</pre>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function WorkspaceAiPanel({
+  code,
+  language,
+  hasExecuted,
+  executionResult,
+  trace,
+  entitlements,
+  onApplyCode,
+  onRunCode,
+  onUpgrade,
+  onQuotaRefresh,
+  notify
+}) {
+  const [loadingAction, setLoadingAction] = useState(null);
+  const [aiResult, setAiResult] = useState(null);
+  const [aiError, setAiError] = useState(null);
+  const [lockedPrompt, setLockedPrompt] = useState(null);
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareResult, setCompareResult] = useState(null);
+  const [selectedStrategyIdx, setSelectedStrategyIdx] = useState(0);
+
+  const features = entitlements?.features || {};
+  const tier = entitlements?.plan || 'free';
+  const isPro = tier === 'pro' || tier === 'pro_max';
+  const isProMax = tier === 'pro_max';
+  const quota = entitlements?.aiQuota?.shared;
+
+  const actions = [
+    { id: 'explain', label: 'Explain Code', icon: BookOpen, tier: 'free', unlocked: true },
+    { id: 'find_bugs', label: 'Find Bugs', icon: Bug, tier: 'free', unlocked: true },
+    { id: 'improve', label: 'Improvements', icon: Wand2, tier: 'free', unlocked: true },
+    { id: 'optimize', label: 'Optimize Code', icon: Zap, tier: 'pro', unlocked: Boolean(features.aiCodeOptimization) },
+    { id: 'refactor', label: 'AI Refactor', icon: RefreshCw, tier: 'pro', unlocked: Boolean(features.aiRefactoring) },
+    { id: 'performance', label: 'Performance', icon: Gauge, tier: 'pro', unlocked: Boolean(features.aiPerformanceAnalysis) },
+    { id: 'alternatives', label: 'Alternatives', icon: GitBranch, tier: 'pro', unlocked: Boolean(features.aiAlternativeAlgorithms) },
+    { id: 'multi_optimize', label: 'Multi-Strategy', icon: Sparkles, tier: 'pro_max', unlocked: Boolean(features.aiMultipleOptimizationStrategies) }
+  ];
+
+  const handleAction = async (act) => {
+    setAiError(null);
+    setLockedPrompt(null);
+    setConfirmApply(false);
+    setCompareResult(null);
+    setSelectedStrategyIdx(0);
+
+    if (!act.unlocked) {
+      setLockedPrompt(act);
+      return;
+    }
+
+    setLoadingAction(act.id);
+    try {
+      const executionContext = hasExecuted && executionResult
+        ? {
+            executed: true,
+            stdout: executionResult.stdout || '',
+            stderr: executionResult.stderr || '',
+            exitCode: executionResult.exitCode,
+            compilerDiagnostics: executionResult.compileOutput || null,
+            traceSteps: Array.isArray(trace?.steps) ? trace.steps.slice(0, 15) : []
+          }
+        : { executed: false };
+
+      const data = await api('/ai/workspace/assist', {
+        method: 'POST',
+        body: {
+          action: act.id,
+          code,
+          language,
+          executionContext,
+          clientRequestId: `ws-${act.id}-${Date.now()}`
+        }
+      });
+
+      setAiResult(data);
+      if (onQuotaRefresh) onQuotaRefresh();
+    } catch (err) {
+      const msg = err.message || 'AI request failed.';
+      if (/requires an active CodeLens/i.test(msg) || /Upgrade to CodeLens/i.test(msg)) {
+        setLockedPrompt(act);
+      } else {
+        setAiError(msg);
+      }
+      if (notify) notify(msg, 'error');
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const strategies = aiResult?.structured?.strategies || [];
