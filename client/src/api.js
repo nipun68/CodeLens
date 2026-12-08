@@ -48,6 +48,30 @@ export async function apiBlob(path, options = {}) {
   };
 }
 
+export async function apiUpload(path, file, extraHeaders = {}, options = {}) {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const response = await fetch(`${API_BASE}/api${cleanPath}`, {
+    method: 'POST',
+    credentials: 'include',
+    ...options,
+    headers: {
+      'Content-Type': file?.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file?.name || 'resume.pdf'),
+      ...extraHeaders,
+      ...options.headers,
+    },
+    body: file,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const err = new Error(data.error || 'Upload failed.');
+    err.status = response.status;
+    err.code = data.code;
+    throw err;
+  }
+  return data;
+}
+
 export const sampleCode = {
   python: `def main():\n    print("Hello, CodeLens!")\n\nif __name__ == "__main__":\n    main()`,
   java: `public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, CodeLens!");\n    }\n}`,

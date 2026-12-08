@@ -104,6 +104,27 @@ body.interview-room-fs .page-container > * { animation: none !important; transfo
 .interview-resources-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .interview-resource-link { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--dp-radius-panel); background: var(--surface-soft); color: inherit; text-decoration: none; transition: border-color 150ms ease; }
 .interview-resource-link:hover, .interview-resource-link:focus-visible { border-color: var(--green); }
+.interview-type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.interview-type-card { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--dp-radius-panel); background: var(--surface-soft); cursor: pointer; align-content: start; }
+.interview-type-card:has(:checked) { border-color: var(--green); background: var(--surface); }
+.interview-resume-panel, .interview-insight-card { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--dp-radius-panel); background: var(--surface-soft); }
+.interview-insight-card { margin-top: 20px; }
+.interview-upload-btn { position: relative; overflow: hidden; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.interview-upload-btn.is-disabled { opacity: .55; cursor: not-allowed; }
+.interview-upload-btn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: inherit; width: 100%; height: 100%; }
+.interview-resume-notice { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface); border-inline-start: 3px solid var(--green); font-size: .9rem; }
+.interview-resume-preview, .interview-resume-editor, .interview-resume-projects, .interview-resume-projects-edit, .interview-resume-project-row { display: grid; gap: 10px; }
+.interview-resume-headline { margin: 0; font-weight: 600; }
+.interview-resume-projects { list-style: none; padding: 0; margin: 0; }
+.interview-resume-projects li, .interview-resume-project-row { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.interview-resume-projects p { margin: 4px 0; font-size: .92rem; }
+.interview-resume-project-row input, .interview-summary-box, .interview-config input[type=text], .interview-config input[type=number], .interview-config textarea { width: 100%; min-width: 0; }
+.interview-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.interview-chip { font-size: .8rem; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.interview-chip.is-match { border-color: var(--green); }
+.interview-chip.is-gap { border-color: #d97706; }
+.interview-gap-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.interview-summary-box { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--dp-radius-panel); background: var(--surface-soft); font-size: .9rem; }
 @media (prefers-reduced-motion: no-preference) {
   .interview-room:not(.is-fullscreen), .interview-report, .interview-grid { animation: interview-enter 180ms ease-out; }
   @keyframes interview-enter { from { opacity: .4; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -116,7 +137,7 @@ body.interview-room-fs .page-container > * { animation: none !important; transfo
   .interview-proctor-actions { grid-column: 1; grid-row: 2; justify-content: flex-start; }
 }
 @media (max-width: 520px) {
-  .interview-pair, .interview-notes, .interview-metrics { grid-template-columns: 1fr; gap: 12px; }
+  .interview-pair, .interview-notes, .interview-metrics, .interview-type-grid, .interview-gap-cols { grid-template-columns: 1fr; gap: 12px; }
   .interview-proctor-aside { grid-template-columns: minmax(0, 1fr) 104px; gap: 10px; padding: 10px; }
   .interview-room.is-fullscreen { padding: 12px; }
   .interview-room.is-fullscreen .interview-editor textarea { min-height: 220px; }

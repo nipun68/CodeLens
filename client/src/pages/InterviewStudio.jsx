@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Clock, History, LockKeyhole, Play, Square, Volume2 } from 'lucide-react';
 import { api, apiBlob } from '../api.js';
 import { Button, EmptyState, Field, PageHeading } from '../components.jsx';
@@ -8,8 +8,19 @@ import { ProctoringSetup } from '../components/InterviewProctoring.jsx';
 import { InterviewRoom, InterviewReport, label } from './InterviewRoom.jsx';
 import './interviewStudio.css';
 
+const ResumeSetupPanel = lazy(() => import('../components/ResumeSetupPanel.jsx'));
+
 const root = '/interviews';
 const topics = ['algorithms', 'databases', 'systems'];
+const DEFAULT_TYPES = [
+  { id: 'warm_up', label: 'Warm-up', description: 'Supportive introductory and core fundamentals with gentle guidance.', supportsCoding: false },
+  { id: 'technical', label: 'Technical', description: 'Role-specific concepts, internals, practical engineering, and trade-offs.', supportsCoding: true },
+  { id: 'hr', label: 'HR', description: 'Motivation, career goals, collaboration, and workplace professionalism.', supportsCoding: false },
+  { id: 'behavioral', label: 'Behavioral', description: 'Situational prompts assessed with a structured STAR rubric.', supportsCoding: false },
+  { id: 'coding', label: 'Coding', description: 'Multi-language algorithmic problems verified via Judge0 test suites.', supportsCoding: true },
+  { id: 'resume_deep_dive', label: 'Resume Deep Dive', description: 'Project decisions, ownership, implementation details, and outcomes.', supportsCoding: false },
+  { id: 'mixed', label: 'Mixed', description: 'Balanced simulation across technical, resume, behavioral, and coding.', supportsCoding: true },
+];
 
 function message(e) {
   if (e.code === 'INTERVIEW_EXECUTION_UNAVAILABLE') return 'Code execution service is temporarily unavailable. Your draft stays in this page; retry shortly.';
@@ -45,19 +56,41 @@ function ReadError({ resource }) {
 
 function Configuration({ intent, busy, exhausted, speechStatus, voiceSettings, onVoiceChange, proctorSettings, onProctorChange, onStart, onDiscard }) {
   const goal = useRead('/ai/career-goal');
+  const typesMeta = useRead('/interviews/types');
+  const latestResume = useRead('/interviews/resume/latest');
   const catalog = goal.data?.goal?.catalog?.filter(r => r.id !== 'custom') || [];
+  const interviewTypes = typesMeta.data?.types?.length ? typesMeta.data.types : DEFAULT_TYPES;
+  const difficultyOptions = typesMeta.data?.difficulties?.length ? typesMeta.data.difficulties : ['easy', 'medium', 'hard', 'adaptive'];
   const [edits, edit] = useState({});
+  const [resumeOverride, setResumeOverride] = useState(undefined);
   const [previewState, setPreviewState] = useState({ busy: false, playing: false, error: '' });
   const previewRef = useRef({ abort: null, audio: null, url: null });
   const defaults = goal.data?.goal;
+  const activeResume = resumeOverride !== undefined ? resumeOverride : (latestResume.data?.profile || null);
   const settings = intent?.settings || {
     role: catalog.find(r => r.id === defaults?.targetRole)?.id || catalog[0]?.id || '',
-    experienceLevel: defaults?.experienceLevel || 'beginner', difficulty: 'medium',
-    topics: ['algorithms'], durationMinutes: 15, includeCoding: true, ...edits
+    customRole: '',
+    targetCompany: '',
+    jobDescription: '',
+    interviewMode: 'topic',
+    interviewType: 'technical',
+    experienceLevel: defaults?.experienceLevel || 'beginner',
+    difficulty: 'medium',
+    topics: ['algorithms'],
+    durationMinutes: 15,
+    includeCoding: true,
+    ...edits
   };
+  const selectedType = interviewTypes.find(t => t.id === settings.interviewType) || interviewTypes[1] || DEFAULT_TYPES[1];
+  const effectiveCoding = Boolean(selectedType?.supportsCoding && settings.includeCoding);
   const change = (key, value) => edit(old => ({ ...old, [key]: value }));
   const voices = speechStatus?.voices || [];
   const speechReady = Boolean(speechStatus?.configured);
+  const isCustomRole = settings.role === 'custom';
+  const roleDisplay = isCustomRole ? (settings.customRole?.trim() || 'Custom role') : (catalog.find(r => r.id === settings.role)?.title || label(settings.role));
+  const missingCustomRole = isCustomRole && !settings.customRole?.trim();
+  const missingResume = settings.interviewMode === 'resume' && !activeResume?.id;
+  const needsResumeForDeepDive = settings.interviewType === 'resume_deep_dive' && !activeResume?.id;
 
   function stopPreview() {
     previewRef.current.abort?.abort();
@@ -107,28 +140,106 @@ function Configuration({ intent, busy, exhausted, speechStatus, voiceSettings, o
 
   return <section className="card interview-config">
     <span className="eyebrow">Session brief</span><h2>Design your interview</h2>
-    <p className="muted">Choose a role and the skills you want to practise.</p>
+    <p className="muted">Choose a mode, interview type, role, and target context.</p>
     {goal.error && <ReadError resource={goal} />}
-    <form onSubmit={e => { e.preventDefault(); stopPreview(); if (voiceSettings.enabled) unlockBrowserAudio(); onStart(settings); }}>
+    <form onSubmit={e => {
+      e.preventDefault();
+      stopPreview();
+      if (voiceSettings.enabled) unlockBrowserAudio();
+      onStart({
+        ...settings,
+        customRole: isCustomRole ? settings.customRole?.trim() : '',
+        targetCompany: settings.targetCompany?.trim() || '',
+        jobDescription: settings.jobDescription?.trim() || '',
+        includeCoding: effectiveCoding,
+        resumeProfileId: settings.interviewMode === 'resume' ? activeResume?.id : undefined,
+      });
+    }}>
       <fieldset disabled={!!busy || !!intent}>
-        <Field label="Target role"><select value={settings.role} required onChange={e => change('role', e.target.value)}>
-          {!catalog.length && <option value={settings.role}>{settings.role ? label(settings.role) : 'Loading roles…'}</option>}
-          {catalog.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}
-        </select></Field>
+        <fieldset className="interview-mode-switch"><legend>Personalization mode</legend>
+          <div className="interview-topics">
+            <label>
+              <input type="radio" name="interviewMode" value="topic" checked={settings.interviewMode === 'topic'}
+                onChange={() => change('interviewMode', 'topic')} />
+              Topic-based
+            </label>
+            <label>
+              <input type="radio" name="interviewMode" value="resume" checked={settings.interviewMode === 'resume'}
+                onChange={() => edit(old => ({
+                  ...old,
+                  interviewMode: 'resume',
+                  interviewType: old.interviewType || (settings.interviewType === 'technical' ? 'resume_deep_dive' : settings.interviewType)
+                }))} />
+              Resume-based (PDF / DOCX)
+            </label>
+          </div>
+        </fieldset>
+
+        {settings.interviewMode === 'resume' && <Suspense fallback={<p className="muted" role="status">Loading resume tools…</p>}>
+          <ResumeSetupPanel profile={activeResume} onProfileChange={setResumeOverride}
+            limits={typesMeta.data?.resumeLimits} disabled={!!busy || !!intent} />
+        </Suspense>}
+
+        <fieldset className="interview-type-fieldset"><legend>Interview type</legend>
+          <div className="interview-type-grid">
+            {interviewTypes.map(type => <label key={type.id} className="interview-type-card">
+              <div className="interview-problem-meta">
+                <span><input type="radio" name="interviewType" value={type.id}
+                  checked={settings.interviewType === type.id}
+                  onChange={() => edit(old => ({
+                    ...old,
+                    interviewType: type.id,
+                    ...(type.id === 'resume_deep_dive' ? { interviewMode: 'resume' } : {}),
+                    includeCoding: type.supportsCoding ? (old.includeCoding ?? (type.id === 'coding' || type.id === 'technical' || type.id === 'mixed')) : false,
+                  }))} /> <strong>{type.label}</strong></span>
+                {type.supportsCoding && <span className="interview-badge">Coding</span>}
+              </div>
+              <small className="muted">{type.description}</small>
+            </label>)}
+          </div>
+        </fieldset>
+
         <div className="interview-pair">
-          {[['Experience', 'experienceLevel', ['beginner', 'intermediate', 'advanced']], ['Starting difficulty', 'difficulty', ['easy', 'medium', 'hard']]].map(([name, key, values]) =>
-            <Field key={key} label={name}><select value={settings[key]} onChange={e => change(key, e.target.value)}>
-              {values.map(v => <option key={v} value={v}>{label(v)}</option>)}
-            </select></Field>)}
+          <Field label="Target role"><select value={settings.role} required onChange={e => change('role', e.target.value)}>
+            {!catalog.length && settings.role !== 'custom' && <option value={settings.role}>{settings.role ? label(settings.role) : 'Loading roles…'}</option>}
+            {catalog.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}
+            <option value="custom">Custom role…</option>
+          </select></Field>
+          <Field label="Target company (optional)">
+            <input type="text" maxLength={80} value={settings.targetCompany || ''} placeholder="e.g. Stripe, Atlassian, early-stage SaaS"
+              onChange={e => change('targetCompany', e.target.value)} />
+          </Field>
         </div>
-        <fieldset className="interview-topics"><legend>Topics</legend>
+
+        {isCustomRole && <Field label="Custom target role">
+          <input type="text" maxLength={80} required value={settings.customRole || ''}
+            placeholder="e.g. Distributed Systems Engineer" onChange={e => change('customRole', e.target.value)} />
+        </Field>}
+
+        <div className="interview-pair">
+          <Field label="Experience"><select value={settings.experienceLevel} onChange={e => change('experienceLevel', e.target.value)}>
+            {['beginner', 'intermediate', 'advanced'].map(v => <option key={v} value={v}>{label(v)}</option>)}
+          </select></Field>
+          <Field label="Difficulty"><select value={settings.difficulty} onChange={e => change('difficulty', e.target.value)}>
+            {difficultyOptions.map(v => <option key={v} value={v}>{label(v)}</option>)}
+          </select></Field>
+        </div>
+
+        <Field label="Job description (optional — analyzed for skill gaps only)">
+          <textarea rows="3" maxLength={4000} value={settings.jobDescription || ''}
+            placeholder="Paste key responsibilities or required skills from the role description…"
+            onChange={e => change('jobDescription', e.target.value)} />
+        </Field>
+
+        <fieldset className="interview-topics"><legend>Core focus topics</legend>
           {topics.map(t => <label key={t}><input type="checkbox" checked={settings.topics.includes(t)} onChange={e =>
             change('topics', e.target.checked ? [...settings.topics, t] : settings.topics.filter(x => x !== t))} />{label(t)}</label>)}
         </fieldset>
         <Field label="Duration (minutes)"><input type="number" min="5" max="120" step="1" required value={settings.durationMinutes}
           onChange={e => change('durationMinutes', e.target.value === '' ? '' : Number(e.target.value))} /></Field>
-        <label className="interview-toggle"><input type="checkbox" checked={Boolean(settings.includeCoding)}
-          onChange={e => change('includeCoding', e.target.checked)} />Include coding assessment (Python, JS, Java, C++)</label>
+        {selectedType?.supportsCoding ? <label className="interview-toggle"><input type="checkbox" checked={effectiveCoding}
+          onChange={e => change('includeCoding', e.target.checked)} />Include coding assessment (Python, JS, Java, C++)</label> :
+          <small className="muted">{selectedType.label} interviews stay focused on conversation and structured rubrics; the coding sandbox is disabled.</small>}
         <div className="interview-voice-setup">
           <label className="interview-toggle">
             <input type="checkbox" disabled={!speechReady} checked={Boolean(speechReady && voiceSettings.enabled)}
@@ -154,8 +265,13 @@ function Configuration({ intent, busy, exhausted, speechStatus, voiceSettings, o
         </div>
         <ProctoringSetup settings={proctorSettings} onChange={onProctorChange} includeVoice={voiceSettings.enabled} busy={busy} />
       </fieldset>
+      <div className="interview-summary-box">
+        <strong>Session plan:</strong> {selectedType.label} · {roleDisplay} · {label(settings.difficulty)} · {settings.durationMinutes || 15} min · {settings.interviewMode === 'resume' ? (activeResume ? `Resume (${activeResume.fileName})` : 'Resume required') : 'Topic-based'} · {effectiveCoding ? 'Coding on' : 'No coding sandbox'}
+      </div>
+      {(missingResume || needsResumeForDeepDive) && <p className="interview-notice" role="status">Upload and review a PDF or DOCX resume above before starting a {selectedType.label.toLowerCase()} / resume-based interview.</p>}
       <p className="muted">{intent ? 'A start request is saved. Retry it to recover the same interview.' : 'Each generated question and each evaluated answer uses one shared AI interaction.'}</p>
-      <Button type="submit" icon={Play} busy={busy === 'Starting interview'} disabled={!!busy || !settings.role || !settings.topics.length || (exhausted && !intent)}>
+      <Button type="submit" icon={Play} busy={busy === 'Starting interview'}
+        disabled={!!busy || !settings.role || missingCustomRole || missingResume || needsResumeForDeepDive || !settings.topics.length || (exhausted && !intent)}>
         {intent ? 'Retry start' : 'Start interview'}
       </Button>
       {intent && <Button type="button" variant="ghost" disabled={!!busy} onClick={onDiscard}>Discard start request</Button>}
@@ -173,8 +289,8 @@ function SessionHistory({ open, busy }) {
     {history.error ? <ReadError resource={history} /> : !sessions ? <p role="status">Loading history…</p> : !sessions.length ?
       <EmptyState icon={History} title="No interviews here yet" description="Your sessions and completed reports appear here." /> :
       <ul>{sessions.map(s => <li key={s.id}><div>
-        <strong>{label(s.role) || 'Fixed practice'}</strong>
-        <small>{new Date(s.createdAt).toLocaleDateString()} · {s.durationMinutes} min · {s.status === 'completed' ? 'Completed' : 'In progress'}</small>
+        <strong>{s.customRole || label(s.role) || 'Fixed practice'}{s.targetCompany ? ` @ ${s.targetCompany}` : ''}</strong>
+        <small>{new Date(s.createdAt).toLocaleDateString()} · {label(s.interviewType || 'technical')}{s.interviewMode === 'resume' ? ' · Resume' : ''} · {s.durationMinutes} min · {s.status === 'completed' ? 'Completed' : 'In progress'}</small>
       </div><Button variant="secondary" disabled={!!busy} onClick={() => open(s.id)}>{s.status === 'completed' ? 'View report' : 'Resume'}</Button></li>)}</ul>}
     <div className="interview-actions">{cursors.length > 0 && <Button variant="ghost" onClick={() => setCursors(c => c.slice(0, -1))}>Newer sessions</Button>}
       {nextCursor && <Button variant="ghost" icon={ArrowRight} onClick={() => setCursors(c => [...c, nextCursor])}>Older sessions</Button>}</div>
@@ -326,8 +442,8 @@ function PremiumStudio({ account, navigate }) {
   const exhausted = quota?.exhausted || quota?.remaining === 0;
   return <div className="interview-studio">
     <PageHeading eyebrow="CodeLens / Interview Studio" title="Interview" accent="Studio"
-      description={session ? `${label(session.role) || 'Fixed practice'} · ${label(session.experienceLevel)} · ${session.durationMinutes} minutes` :
-        'Practise one question at a time. Return to your report to see what to work on next.'}>
+      description={session ? `${session.customRole || label(session.role) || 'Fixed practice'}${session.targetCompany ? ` @ ${session.targetCompany}` : ''} · ${label(session.interviewType || 'technical')} · ${label(session.experienceLevel)} · ${session.durationMinutes} minutes` :
+        'Practise personalized technical, behavioral, HR, design, and coding interviews. Return to your report to see what to work on next.'}>
       {session && <Button variant="secondary" icon={ArrowLeft} disabled={!!busy} onClick={leave}>Dashboard</Button>}
     </PageHeading>
     {access.error && <ReadError resource={access} />}

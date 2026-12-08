@@ -23,10 +23,16 @@ export function InterviewReport({ session }) {
       : 'Completed';
   return <section className="card interview-report">
     <div className="interview-problem-meta">
-      <div><span className="eyebrow">Completed session</span><h2>Performance report</h2></div>
-      {report?.completionReason && <span className="interview-badge">{reasonLabel}</span>}
+      <div>
+        <span className="eyebrow">Completed session{report?.interviewType ? ` · ${label(report.interviewType)}` : ''}</span>
+        <h2>Performance report</h2>
+      </div>
+      <div className="interview-btn-row">
+        {report?.targetRole && <span className="interview-badge">{report.targetRole}{report.targetCompany ? ` @ ${report.targetCompany}` : ''}</span>}
+        {report?.completionReason && <span className="interview-badge">{reasonLabel}</span>}
+      </div>
     </div>
-    <p className="muted">{new Date(session.completedAt).toLocaleString()} · {label(session.difficulty)} starting difficulty</p>
+    <p className="muted">{new Date(session.completedAt).toLocaleString()} · {label(session.experienceLevel)} level · {label(session.difficulty)} starting difficulty{report?.interviewMode === 'resume' ? ' · Resume-personalized' : ''}</p>
     {session.expiresAt && <p className="muted">Private to your verified account until {new Date(session.expiresAt).toLocaleString()}, including after a downgrade.</p>}
     {report?.score == null ? <p>No evaluated answers. There is no score for this session.</p> : <>
       <div className="interview-score"><strong>{report.score}<small>/100</small></strong>
@@ -52,21 +58,54 @@ export function InterviewReport({ session }) {
       {session.report && <div className="interview-notes">{notes.map(([key, title]) => <section key={key}>
         <h3>{title}</h3>{report[key]?.length ? <ul>{report[key].map(note => <li key={note}>{note}</li>)}</ul> :
           <p className="muted">None recorded.</p>}</section>)}</div>}
+      {report.resumeUnderstanding && <section className="interview-insight-card">
+        <div className="interview-problem-meta">
+          <div><span className="eyebrow">Resume assessment</span><h3>Project depth &amp; ownership</h3></div>
+          {report.resumeUnderstanding.ownershipScore != null && <span className="interview-badge">Ownership {report.resumeUnderstanding.ownershipScore}/100</span>}
+        </div>
+        <p>{report.resumeUnderstanding.summary}</p>
+        {report.resumeUnderstanding.projectsDiscussed?.length > 0 && <div className="interview-chip-list">
+          {report.resumeUnderstanding.projectsDiscussed.map(name => <span key={name} className="interview-chip">{name}</span>)}
+        </div>}
+      </section>}
+      {report.jdGapAnalysis && <section className="interview-insight-card">
+        <div className="interview-problem-meta">
+          <div><span className="eyebrow">Role alignment</span><h3>Job description skill-gap check</h3></div>
+        </div>
+        <p>{report.jdGapAnalysis.recommendation}</p>
+        <div className="interview-gap-cols">
+          <div>
+            <strong>Matched skills</strong>
+            {report.jdGapAnalysis.matchedSkills?.length ? <div className="interview-chip-list">
+              {report.jdGapAnalysis.matchedSkills.map(s => <span key={s} className="interview-chip is-match">{s}</span>)}
+            </div> : <p className="muted">None explicitly matched.</p>}
+          </div>
+          <div>
+            <strong>Gaps to close</strong>
+            {report.jdGapAnalysis.gapSkills?.length ? <div className="interview-chip-list">
+              {report.jdGapAnalysis.gapSkills.map(s => <span key={s} className="interview-chip is-gap">{s}</span>)}
+            </div> : <p className="muted">No obvious skill gaps against JD keywords.</p>}
+          </div>
+        </div>
+      </section>}
     </>}
     {report?.questionFeedback?.length > 0 && <section className="interview-question-feedback">
       <h3>Question-level breakdown</h3>
       <ul>{report.questionFeedback.map((item, idx) => <li key={`${item.topic}-${idx}`}>
         <div className="interview-problem-meta">
-          <strong>Q{idx + 1} · {label(item.topic)} ({label(item.difficulty)})</strong>
+          <strong>Q{idx + 1} · {item.subType && item.subType !== item.topic ? `${label(item.subType)} · ` : ''}{label(item.topic)} ({label(item.difficulty)})</strong>
           <span className="interview-badge">
             {item.answered ? `${item.kind === 'coding' ? 'Tests + AI' : 'AI Rubric'} · ${item.score}/100` : 'Unanswered'}
           </span>
         </div>
         <p className="muted">{item.prompt}</p>
+        {item.dimensions && Object.keys(item.dimensions).length > 0 && <div className="interview-chip-list">
+          {Object.entries(item.dimensions).map(([dim, val]) => <span key={dim} className="interview-chip">{label(dim)}: {val}</span>)}
+        </div>}
         {item.approachSummary && <small className="muted">Approach: {item.approachSummary}</small>}
         {item.strength && <small><strong>Strength:</strong> {item.strength}</small>}
         {item.weakness && <small><strong>Improve:</strong> {item.weakness}</small>}
-        {item.correction && <small><strong>Correction:</strong> {item.correction}</small>}
+        {item.correction && <small><strong>Suggested improvement:</strong> {item.correction}</small>}
         {item.recommendation && <small><strong>Next step:</strong> {item.recommendation}</small>}
       </li>)}</ul>
     </section>}
@@ -484,7 +523,10 @@ export function InterviewRoom({ session, busy, exhausted, mutate, runCode, speec
         mutate('Completing interview', 'complete', 'POST', {});
       }}>Finish and view report</Button>
     </> : question ? <>
-      <span className="eyebrow">{label(question.topic)} / {isCoding ? 'Coding challenge' : `Question ${answered + 1}`}</span>
+      <span className="eyebrow">
+        {question.subType ? `${label(question.subType)} · ` : ''}{label(question.topic)} / {isCoding ? 'Coding challenge' : `Question ${answered + 1}`}
+        {question.targetProject ? ` · Project: ${question.targetProject}` : ''}
+      </span>
       {!isCoding && <h2>{question.prompt}</h2>}
       {isCoding
         ? <CodingWorkspace key={question.id} question={question} busy={busy} exhausted={exhausted} runCode={runCode}
