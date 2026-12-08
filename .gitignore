@@ -1,8 +1,9 @@
 node_modules/
 dist/
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.production.example
 *.pem
 credentials*.json
 data/
@@ -12,4 +13,5 @@ playwright-report/
 scratch/
 Screenshot*.png
 .agents/
+.kilo/
 opencode.json
