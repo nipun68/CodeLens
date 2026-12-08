@@ -25,6 +25,29 @@ export async function api(path, options = {}) {
   return data;
 }
 
+export async function apiBlob(path, options = {}) {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const response = await fetch(`${API_BASE}/api${cleanPath}`, {
+    credentials: 'include',
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  if (!response.ok) {
+    let data = {};
+    try { data = await response.json(); } catch {}
+    const err = new Error(data.error || 'Voice request failed.');
+    err.status = response.status;
+    err.code = data.code;
+    throw err;
+  }
+  return {
+    blob: await response.blob(),
+    latencyMs: Number(response.headers.get('X-Speech-Latency-Ms') || 0),
+    cached: response.headers.get('X-Speech-Cache') === 'hit'
+  };
+}
+
 export const sampleCode = {
   python: `def main():\n    print("Hello, CodeLens!")\n\nif __name__ == "__main__":\n    main()`,
   java: `public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, CodeLens!");\n    }\n}`,

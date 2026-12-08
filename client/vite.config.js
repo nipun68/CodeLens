@@ -14,6 +14,11 @@ export default defineConfig({
           dest: 'monaco/vs',
           rename: { stripBase: 5 },
         },
+        {
+          src: '../node_modules/@mediapipe/tasks-vision/wasm/*',
+          dest: 'mediapipe/wasm',
+          rename: { stripBase: 5 },
+        },
       ],
     }),
   ],
