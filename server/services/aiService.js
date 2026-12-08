@@ -558,3 +558,283 @@ const telemetryAggregates = {
   lastErrorAt: null,
   lastErrorCode: null,
   byAssistant: {}
+};
+
+export function getAiUsageAuditLog() {
+  return [...usageAuditLog];
+}
+
+export function getAiTelemetrySummary() {
+  return {
+    totalRequests: telemetryAggregates.totalRequests,
+    okCount: telemetryAggregates.okCount,
+    errorCount: telemetryAggregates.errorCount,
+    avgLatencyMs: telemetryAggregates.totalRequests > 0
+      ? Math.round(telemetryAggregates.totalLatencyMs / telemetryAggregates.totalRequests)
+      : 0,
+    totalInputTokens: telemetryAggregates.totalInputTokens,
+    totalOutputTokens: telemetryAggregates.totalOutputTokens,
+    totalReasoningTokens: telemetryAggregates.totalReasoningTokens,
+    totalCostUsd: Number(telemetryAggregates.totalCostUsd.toFixed(6)),
+    lastSuccessAt: telemetryAggregates.lastSuccessAt,
+    lastErrorAt: telemetryAggregates.lastErrorAt,
+    lastErrorCode: telemetryAggregates.lastErrorCode,
+    byAssistant: structuredClone(telemetryAggregates.byAssistant),
+    recent: usageAuditLog.slice(0, 10)
+  };
+}
+
+export class AIService {
+  constructor({ fetchImpl = null, env = process.env, logger = console, telemetry = defaultTelemetry } = {}) {
+    this.fetchImpl = fetchImpl;
+    this.env = env;
+    this.logger = logger;
+    this.telemetry = telemetry;
+  }
+
+  getConfig() {
+    return getAiConfig(this.env);
+  }
+
+  estimateUsage(messages, completionText = '') {
+    const cfg = this.getConfig();
+    const inputTokens = estimateMessagesTokens(messages);
+    const outputTokens = estimateTokens(completionText);
+    const estimatedCostUsd =
+      (inputTokens / 1000) * cfg.inputCostPer1kUsd +
+      (outputTokens / 1000) * cfg.outputCostPer1kUsd;
+
+    return {
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+      estimatedCostUsd: Number(estimatedCostUsd.toFixed(6))
+    };
+  }
+
+  logProviderDiagnostic(details = {}) {
+    if (this.env.NODE_ENV === 'test') return;
+    this.logger.warn?.(JSON.stringify({
+      event: 'ai_provider_diagnostic',
+      timestamp: new Date().toISOString(),
+      ...details
+    }));
+  }
+
+  recordUsage(meta = {}) {
+    const entry = {
+      timestamp: new Date().toISOString(),
+      requestId: meta.requestId || randomUUID(),
+      assistantType: meta.assistantType || 'unknown',
+      modelDeployment: meta.modelDeployment || 'unconfigured',
+      apiMode: meta.apiMode || 'auto',
+      tier: meta.tier || 'free',
+      inputTokens: meta.inputTokens || 0,
+      outputTokens: meta.outputTokens || 0,
+      reasoningTokens: meta.reasoningTokens || 0,
+      totalTokens: (meta.inputTokens || 0) + (meta.outputTokens || 0),
+      estimatedCostUsd: meta.estimatedCostUsd || 0,
+      latencyMs: meta.latencyMs || 0,
+      status: meta.status || 'ok',
+      errorCode: meta.errorCode || null
+    };
+
+    usageAuditLog.unshift(entry);
+    if (usageAuditLog.length > 200) usageAuditLog.pop();
+
+    telemetryAggregates.totalRequests += 1;
+    telemetryAggregates.totalLatencyMs += entry.latencyMs;
+    telemetryAggregates.totalInputTokens += entry.inputTokens;
+    telemetryAggregates.totalOutputTokens += entry.outputTokens;
+    telemetryAggregates.totalReasoningTokens += entry.reasoningTokens;
+    telemetryAggregates.totalCostUsd += entry.estimatedCostUsd;
+
+    if (!telemetryAggregates.byAssistant[entry.assistantType]) {
+      telemetryAggregates.byAssistant[entry.assistantType] = { ok: 0, error: 0, tokens: 0 };
+    }
+    const bucket = telemetryAggregates.byAssistant[entry.assistantType];
+    bucket.tokens += entry.totalTokens;
+
+    if (entry.status === 'ok') {
+      telemetryAggregates.okCount += 1;
+      telemetryAggregates.lastSuccessAt = entry.timestamp;
+      bucket.ok += 1;
+    } else {
+      telemetryAggregates.errorCount += 1;
+      telemetryAggregates.lastErrorAt = entry.timestamp;
+      telemetryAggregates.lastErrorCode = entry.errorCode;
+      bucket.error += 1;
+    }
+
+    if (this.env.NODE_ENV !== 'test') {
+      this.logger.info?.(JSON.stringify({
+        event: 'ai_request',
+        ...entry
+      }));
+    }
+
+    this.telemetry?.trackAiRequest?.({
+      ...entry,
+      endpoint: meta.endpoint || '',
+      httpStatus: meta.httpStatus || (entry.status === 'ok' ? 200 : 500),
+      adaptedParameters: Boolean(meta.adaptedParameters)
+    });
+
+    return entry;
+  }
+
+  async generateResponse({
+    messages,
+    assistantType = 'general',
+    tier = 'free',
+    temperature = 0.3,
+    maxOutputTokens = null,
+    responseFormat = null,
+    tools = null,
+    toolChoice = null,
+    diagnosticPreview = false,
+    signal = null
+  }) {
+    const cfg = this.getConfig();
+    const requestId = randomUUID();
+
+    if (!cfg.enabled) {
+      throw Object.assign(new Error('AI features are currently disabled by configuration.'), {
+        status: 503,
+        code: 'AI_DISABLED',
+        expose: true
+      });
+    }
+    if (!cfg.endpoint || !cfg.apiKey || !cfg.modelDeployment) {
+      throw Object.assign(new Error('Azure AI Foundry is not configured on the server. Set FOUNDRY_PROJECT_ENDPOINT, FOUNDRY_API_KEY, and FOUNDRY_MODEL_DEPLOYMENT.'), {
+        status: 503,
+        code: 'AI_NOT_CONFIGURED',
+        expose: true
+      });
+    }
+
+    const normalizedMessages = validateAndNormalizeAiMessages(messages);
+    validateOptionalCompletionOptions({ responseFormat, tools, toolChoice });
+
+    const inputTokensEstimate = estimateMessagesTokens(normalizedMessages);
+    if (inputTokensEstimate > cfg.maxInputTokens) {
+      throw Object.assign(
+        new Error(`Input exceeds the maximum allowed length (${cfg.maxInputTokens} estimated tokens). Please shorten your code or message.`),
+        { status: 400, code: 'AI_INPUT_TOO_LARGE', category: 'PAYLOAD_VALIDATION_ERROR', retryable: false, expose: true }
+      );
+    }
+
+    const requestedMaxTokens = Math.min(
+      cfg.maxOutputTokens,
+      Math.max(64, Number(maxOutputTokens || cfg.maxOutputTokens))
+    );
+
+    const { mode, url, headers } = resolveFoundryRequest(cfg);
+    const profile = getInitialCapabilityProfile(cfg);
+    let adaptedParameters = false;
+    let effectiveMaxTokens = requestedMaxTokens;
+
+    const fetchFn = this.fetchImpl || globalThis.fetch;
+    const startTime = Date.now();
+    let lastErr = null;
+    const maxAttempts = cfg.maxRetries + 5; // allow parameter adaptations + reasoning budget recovery + retry budget
+
+    for (let attempt = 0, retryCount = 0, adaptationCount = 0, lengthRecoveryCount = 0; attempt < maxAttempts; attempt++) {
+      if (retryCount > 0 && lastErr?.httpStatus !== 400) {
+        const delayMs = cfg.retryBaseDelayMs * Math.pow(2, retryCount - 1);
+        await new Promise(r => setTimeout(r, delayMs));
+      }
+
+      const payloadObj = buildCompletionPayload({
+        cfg,
+        messages: normalizedMessages,
+        temperature,
+        requestedMaxTokens: effectiveMaxTokens,
+        profile,
+        mode,
+        responseFormat,
+        tools,
+        toolChoice
+      });
+
+      if (diagnosticPreview && attempt === 0) {
+        this.logProviderDiagnostic({
+          requestId,
+          assistantType,
+          modelDeployment: cfg.modelDeployment,
+          apiMode: mode,
+          validationResult: 'ok',
+          sanitizedPayloadPreview: buildSanitizedRequestPreview({
+            url,
+            mode,
+            modelDeployment: cfg.modelDeployment,
+            apiVersion: cfg.apiVersion,
+            payload: payloadObj
+          })
+        });
+      }
+
+      const body = JSON.stringify(payloadObj);
+
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), cfg.requestTimeoutMs);
+      const onExternalAbort = () => controller.abort(signal?.reason);
+      if (signal) {
+        if (signal.aborted) controller.abort(signal.reason);
+        else signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      const attemptStart = Date.now();
+
+      try {
+        const res = await fetchFn(url, {
+          method: 'POST',
+          headers,
+          body,
+          signal: controller.signal
+        });
+        clearTimeout(timeoutHandle);
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+        const responseContentType = res.headers?.get?.('content-type') || 'unknown';
+
+        if (!res.ok) {
+          let errBody = {};
+          const rawErrText = await res.text().catch(() => '');
+          try { errBody = rawErrText ? JSON.parse(rawErrText) : {}; } catch {}
+          const providerCode = errBody?.error?.code || '';
+          const providerParam = errBody?.error?.param || '';
+          const providerMsg = String(errBody?.error?.message || '');
+
+          this.logProviderDiagnostic({
+            requestId,
+            assistantType,
+            modelDeployment: cfg.modelDeployment,
+            apiMode: mode,
+            attempt: attempt + 1,
+            httpStatus: res.status,
+            contentType: responseContentType,
+            providerCode: providerCode || null,
+            providerParam: providerParam || null,
+            providerMessage: sanitizeDiagMessage(providerMsg || rawErrText, this.env),
+            durationMs: Date.now() - attemptStart
+          });
+
+          // Auto-adapt parameters for newer OpenAI/Foundry reasoning models (e.g., gpt-5-mini / o-series)
+          if (res.status === 400 && adaptationCount < 4) {
+            let adaptedThisTurn = false;
+            if (
+              !profile.useMaxCompletionTokens &&
+              (providerParam === 'max_tokens' || /max_completion_tokens/i.test(providerMsg))
+            ) {
+              profile.useMaxCompletionTokens = true;
+              if (!profile.omitReasoningEffort && !profile.reasoningEffort && cfg.reasoningEffort === 'auto') {
+                profile.reasoningEffort = 'low';
+              }
+              adaptedThisTurn = true;
+            }
+            if (
+              !profile.omitTemperature &&
+              (providerParam === 'temperature' || /'temperature'.*Only the default|unsupported.*temperature/i.test(providerMsg))
+            ) {
+              profile.omitTemperature = true;
+              profile.omitTopP = true;
+              if (!profile.omitReasoningEffort && !profile.reasoningEffort && cfg.reasoningEffort === 'auto') {
