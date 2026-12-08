@@ -178,3 +178,184 @@ test('Shared AI Quotas, Switching XYZ/Mentor, Concurrency, Provider Failure, Per
   // 9. Pro user entitlement unlocks higher shared quota (50) and interview_prep mode
   await saasStore.upsertUserSubscription(freeUser._id, {
     planId: 'pro_monthly',
+    tier: 'pro',
+    status: 'active',
+    interval: 'monthly',
+    provider: 'razorpay',
+    currentPeriodEnd: new Date(Date.now() + 86400000)
+  });
+  await mutateAccount(freeUser._id, a => {
+    a.state.subscription = { plan: 'pro', status: 'active', interval: 'monthly', demo: false };
+  });
+
+  const proSummary = await buildEntitlementSummary(freeUser._id);
+  assert.equal(proSummary.plan, 'pro');
+  assert.equal(proSummary.aiQuota.shared.limit, 50);
+  assert.equal(proSummary.aiQuota.shared.remaining, 48);
+  assert.equal(proSummary.aiQuota.xyz.remaining, 48);
+  assert.equal(proSummary.aiQuota.mentor.remaining, 48);
+
+  const proRes = await chatWithMentor({
+    account: freeUser,
+    message: 'Give me a backend system interview question',
+    mode: 'interview_prep',
+    aiService: okAi
+  });
+  assert.equal(proRes.reply.mode, 'interview_prep');
+  assert.equal(proRes.quota.remaining, 47);
+
+  // 10. Pro Max user has separate 1000-message quota tier configuration
+  const proMaxUser = await createAccount({ email: 'promax@example.com' });
+  await saasStore.upsertUserSubscription(proMaxUser._id, {
+    planId: 'pro_max',
+    tier: 'pro_max',
+    status: 'active',
+    interval: 'monthly',
+    provider: 'razorpay',
+    currentPeriodEnd: new Date(Date.now() + 86400000)
+  });
+  const proMaxSummary = await buildEntitlementSummary(proMaxUser._id);
+  assert.equal(proMaxSummary.plan, 'pro_max');
+  assert.equal(proMaxSummary.aiQuota.shared.limit, 1000);
+  assert.equal(proMaxSummary.aiQuota.shared.remaining, 1000);
+  const proMaxXyz = await chatWithXyz({ account: proMaxUser, message: 'Pro Max question', aiService: okAi });
+  assert.equal(proMaxXyz.quota.limit, 1000);
+  assert.equal(proMaxXyz.quota.remaining, 999);
+
+  // 11. Quota period window reset keys (daily, monthly, lifetime)
+  const d1 = getQuotaPeriodWindow('daily', new Date('2026-11-30T10:00:00Z'));
+  const d2 = getQuotaPeriodWindow('daily', new Date('2026-12-01T00:01:00Z'));
+  assert.notEqual(d1.periodKey, d2.periodKey);
+  assert.equal(getQuotaPeriodWindow('lifetime').periodKey, 'lifetime');
+  assert.equal(getQuotaPeriodWindow('lifetime').resetAt, null);
+
+  // 12. Career Goal Mode assessment & weak topics
+  await getOrInitCareerGoal(freeUser);
+  const assessed = await submitSkillAssessment(freeUser, {
+    scores: { 'Arrays & Strings': 85, 'Trees & Graphs': 35 }
+  });
+  assert.deepEqual(assessed.weakTopics, ['Trees & Graphs']);
+  assert.match(assessed.disclaimer, /does not guarantee job placement/i);
+});
+
+test('AI HTTP routes enforce authentication, input validation, health diagnostics, and safe error exposure', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'codelens-ai-http-'));
+  const srvPort = await new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+    s.on('error', reject);
+  });
+
+  let server;
+  const env = {
+    ...process.env,
+    PORT: String(srvPort),
+    NODE_ENV: 'test',
+    MONGODB_URI: '',
+    DATA_FILE: path.join(dir, 'state.json'),
+    JWT_SECRET: 'test-ai-http-secret-32-chars-minimum-1234',
+    APP_URL: `http://localhost:${srvPort}`,
+    DEMO_BILLING: 'true',
+    RAZORPAY_ENABLED: 'false',
+    RAZORPAY_KEY_ID: '',
+    RAZORPAY_KEY_SECRET: '',
+    STRIPE_SECRET_KEY: '',
+    JUDGE0_URL: '',
+    FOUNDRY_PROJECT_ENDPOINT: '',
+    FOUNDRY_API_KEY: '',
+    FOUNDRY_MODEL_DEPLOYMENT: '',
+    APPLICATIONINSIGHTS_CONNECTION_STRING: '',
+    APPLICATIONINSIGHTS_ENABLED: 'false'
+  };
+
+  await new Promise((resolve, reject) => {
+    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    const timer = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
+    server.stdout.on('data', d => {
+      log += d;
+      if (log.includes('DevPulse API:')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    server.stderr.on('data', d => { log += d; });
+    server.once('exit', code => {
+      clearTimeout(timer);
+      reject(new Error(`Server exited ${code}: ${log}`));
+    });
+  });
+
+  t.after(async () => {
+    if (server && server.exitCode === null) {
+      await new Promise(resolve => {
+        server.once('exit', resolve);
+        server.kill();
+      });
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const apiCall = async (route, method = 'GET', body, cookie = '') => {
+    const res = await fetch(`http://127.0.0.1:${srvPort}/api${route}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cookie ? { Cookie: cookie } : {})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const setCookie = res.headers.get('set-cookie')?.split(';')[0] || cookie;
+    return { status: res.status, data: await res.json(), cookie: setCookie };
+  };
+
+  // Unauthenticated access to protected AI & entitlement routes is rejected with 401
+  assert.equal((await apiCall('/ai/health')).status, 401);
+  assert.equal((await apiCall('/entitlements')).status, 401);
+  assert.equal((await apiCall('/ai/xyz/chat', 'POST', { message: 'Hi' })).status, 401);
+  assert.equal((await apiCall('/ai/mentor/chat', 'POST', { message: 'Hi' })).status, 401);
+
+  // Public health & status return safe diagnostics with zero secrets
+  const sysHealth = await apiCall('/health');
+  assert.equal(sysHealth.status, 200);
+  assert.equal(sysHealth.data.ok, true);
+  assert.equal(sysHealth.data.ai.configured, false);
+  assert.equal(sysHealth.data.monitoring.provider, 'azure-application-insights');
+
+  // Initialize authenticated session
+  const session = await apiCall('/session');
+  assert.equal(session.status, 200);
+  const cookie = session.cookie;
+
+  const aiHealth = await apiCall('/ai/health', 'GET', undefined, cookie);
+  assert.equal(aiHealth.status, 503);
+  assert.equal(aiHealth.data.ok, false);
+  assert.equal(aiHealth.data.status, 'misconfigured');
+
+  // Input validation runs cleanly over HTTP
+  const emptyPrompt = await apiCall('/ai/xyz/chat', 'POST', { message: '   ' }, cookie);
+  assert.equal(emptyPrompt.status, 400);
+  assert.equal(emptyPrompt.data.code, 'INVALID_PROMPT');
+
+  const proGate = await apiCall('/ai/mentor/chat', 'POST', { message: 'Mock interview', mode: 'interview_prep' }, cookie);
+  assert.equal(proGate.status, 403);
+  assert.equal(proGate.data.code, 'PRO_FEATURE_REQUIRED');
+
+  // Server never trusts frontend-supplied quota/plan values in request body
+  const entitlementsRes = await apiCall('/entitlements', 'GET', undefined, cookie);
+  assert.equal(entitlementsRes.status, 200);
+  assert.equal(entitlementsRes.data.plan, 'free');
+  assert.equal(entitlementsRes.data.aiQuota.shared.limit, 2);
+
+  const spoofAttempt = await apiCall('/ai/xyz/chat', 'POST', {
+    message: 'How does CodeLens work?',
+    plan: 'pro_max',
+    quota: { limit: 9999, remaining: 9999 }
+  }, cookie);
+  assert.equal(spoofAttempt.status, 503);
+  assert.equal(spoofAttempt.data.code, 'AI_NOT_CONFIGURED');
+  assert.match(spoofAttempt.data.error, /Azure AI Foundry is not configured/);
+});
