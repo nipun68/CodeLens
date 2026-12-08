@@ -1,7 +1,11 @@
 import nodemailer from 'nodemailer';
 import { findAccount, mutateAccount } from './store.js';
 
-const APP_URL = process.env.APP_URL || 'http://localhost:5173';
+function getDefaultAppUrl() {
+  const configured = (process.env.FRONTEND_URL || process.env.APP_URL || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  return process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173';
+}
 
 /**
  * Extracts pure email address from an RFC 5322 formatted string or raw email
@@ -235,7 +239,7 @@ export async function sendOtpEmail({ to, name = 'Learner', otp }) {
 /**
  * Welcome Email to Newly Registered Clients
  */
-export async function sendWelcomeEmail({ to, name = 'Learner', appUrl = APP_URL, force = false }) {
+export async function sendWelcomeEmail({ to, name = 'Learner', appUrl = getDefaultAppUrl(), force = false }) {
   const normalizedTo = (to || '').toLowerCase().trim();
 
   // Guard: Ensure welcome email is only dispatched ONCE upon registration and NEVER repeatedly on login
