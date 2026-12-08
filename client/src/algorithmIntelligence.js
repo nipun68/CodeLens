@@ -206,3 +206,211 @@ const ALGORITHM_CATALOG = [
     id: 'recursion',
     name: 'Recursion',
     category: 'Control Flow / Divide & Conquer',
+    visualKind: 'recursion',
+    match: (c) => {
+      const fnNames = [...c.matchAll(/(?:function|def|int|void|long|boolean)\s+([a-zA-Z_]\w*)\s*\(/g)].map(m => m[1]);
+      return fnNames.some(fn => fn !== 'main' && new RegExp(`\\b${fn}\\s*\\(`, 'g').test(c.replace(new RegExp(`(?:function|def|int|void|long|boolean)\\s+${fn}\\s*\\(`), '')));
+    },
+    summary: 'Decomposes a problem into smaller self-similar subproblems on the call stack down to explicit base cases.',
+    complexity: { best: 'Problem-dependent', average: 'Depends on branching & depth', worst: 'Depends on memoization', space: 'O(recursion depth)' },
+    stability: 'N/A',
+    inPlace: false,
+    invariants: ['Every recursive step progresses toward a reachable terminating base case.']
+  }
+];
+
+function detectDataStructureFallback(code, reconstructed) {
+  const dsTypes = new Set(Object.values(reconstructed?.dataStructures || {}).map(d => d.type));
+  if (dsTypes.has('tree') || /TreeNode|CodeLensTreeNode|BinaryTree/i.test(code)) {
+    return {
+      id: 'tree',
+      name: 'Binary Tree / BST',
+      category: 'Hierarchical Data Structure',
+      visualKind: 'tree',
+      summary: 'Organizes nodes with parent-child links (left/right subtrees) for recursive or level-order traversal.',
+      complexity: { best: 'O(log n)', average: 'O(log n) search / O(n) traverse', worst: 'O(n) skewed', space: 'O(n)' },
+      stability: 'N/A',
+      inPlace: false,
+      invariants: ['Every node links deterministically to child subtrees without cycles.']
+    };
+  }
+  if (dsTypes.has('graph') || /CodeLensGraph|addEdge/i.test(code)) {
+    return {
+      id: 'graph',
+      name: 'Graph Adjacency Structure',
+      category: 'Graph Data Structure',
+      visualKind: 'graph',
+      summary: 'Models vertices and edges in an adjacency representation supporting frontier exploration and shortest paths.',
+      complexity: { best: 'O(1) lookup', average: 'O(V + E) traversal', worst: 'O(V + E)', space: 'O(V + E)' },
+      stability: 'N/A',
+      inPlace: false,
+      invariants: ['Adjacency lists remain synchronized with vertex insertions and edges.']
+    };
+  }
+  if (dsTypes.has('heap') || /CodeLensHeap|PriorityQueue/i.test(code)) {
+    return {
+      id: 'heap',
+      name: 'Binary Heap / Priority Queue',
+      category: 'Data Structure',
+      visualKind: 'heap',
+      summary: 'Maintains min- or max-heap ordering in a contiguous array layout for O(log n) priority extraction.',
+      complexity: { best: 'O(1) peek', average: 'O(log n) push/pop', worst: 'O(log n)', space: 'O(n)' },
+      stability: 'Unstable',
+      inPlace: true,
+      invariants: ['Parent priority always dominates both children (2*i+1, 2*i+2).']
+    };
+  }
+  if (dsTypes.has('linked_list') || /CodeLensLinkedList|ListNode/i.test(code)) {
+    return {
+      id: 'linked_list',
+      name: 'Linked List',
+      category: 'Data Structure',
+      visualKind: 'linked_list',
+      summary: 'Chains dynamically allocated nodes via next (and optional prev) references with O(1) endpoint splicing.',
+      complexity: { best: 'O(1) insert/delete', average: 'O(n) search', worst: 'O(n)', space: 'O(n)' },
+      stability: 'N/A',
+      inPlace: false,
+      invariants: ['Tail node terminates at null (or wraps to head in circular lists).']
+    };
+  }
+  if (dsTypes.has('queue') || /CodeLensQueue|ArrayDeque/i.test(code)) {
+    return {
+      id: 'queue',
+      name: 'Queue / Deque (FIFO)',
+      category: 'Data Structure',
+      visualKind: 'queue',
+      summary: 'Enforces First-In First-Out (FIFO) ordering with O(1) tail enqueue and head dequeue.',
+      complexity: { best: 'O(1)', average: 'O(1) push/pop', worst: 'O(1)', space: 'O(n)' },
+      stability: 'Preserves Arrival Order',
+      inPlace: false,
+      invariants: ['Elements leave from front strictly in the sequence they were pushed.']
+    };
+  }
+  if (dsTypes.has('stack') || /CodeLensStack/i.test(code)) {
+    return {
+      id: 'stack',
+      name: 'Stack (LIFO)',
+      category: 'Data Structure',
+      visualKind: 'stack',
+      summary: 'Enforces Last-In First-Out (LIFO) ordering where only the top frame/element is pushed or popped.',
+      complexity: { best: 'O(1)', average: 'O(1) push/pop', worst: 'O(1)', space: 'O(n)' },
+      stability: 'Reverses Order',
+      inPlace: false,
+      invariants: ['Only the topmost pushed item is accessible until popped.']
+    };
+  }
+  if (dsTypes.has('map') || /CodeLensMap|HashMap/i.test(code)) {
+    return {
+      id: 'hash_table',
+      name: 'Hash Table / Dictionary',
+      category: 'Data Structure',
+      visualKind: 'map',
+      summary: 'Stores key-value bindings for average O(1) lookup, insertion, and frequency counting.',
+      complexity: { best: 'O(1)', average: 'O(1)', worst: 'O(n)', space: 'O(n)' },
+      stability: 'N/A',
+      inPlace: false,
+      invariants: ['Keys map uniquely to their latest assigned values.']
+    };
+  }
+  return null;
+}
+
+export function analyzeAlgorithmExecution({ code = '', language = 'javascript', trace = null, currentStepIndex = 0, reconstructed = null }) {
+  const matched = ALGORITHM_CATALOG.find(item => item.match(code)) || detectDataStructureFallback(code, reconstructed);
+
+  const steps = Array.isArray(trace?.steps) ? trace.steps : [];
+  const boundedEnd = steps.length > 0 ? Math.max(0, Math.min(currentStepIndex, steps.length - 1)) : -1;
+
+  let comparisons = 0;
+  let swaps = 0;
+  let maxDepth = 1;
+  let currentDepth = 1;
+
+  for (let i = 0; i <= boundedEnd; i++) {
+    const st = steps[i];
+    if (!st) continue;
+    if (st.eventType === 'compare' || st.type === 'compare' || (Array.isArray(st.variables?.comparing) && st.variables.comparing.length > 0)) {
+      comparisons++;
+    }
+    if (st.eventType === 'swap' || st.type === 'swap' || (Array.isArray(st.variables?.swapped) && st.variables.swapped.length > 0)) {
+      swaps++;
+    }
+    const depth = Array.isArray(st.callStack) ? Math.max(1, st.callStack.length) : 1;
+    if (depth > maxDepth) maxDepth = depth;
+    if (i === boundedEnd) currentDepth = depth;
+  }
+
+  const activeStep = boundedEnd >= 0 ? steps[boundedEnd] : null;
+  const activeArrayEntry = Object.entries(reconstructed?.dataStructures || {}).find(([, ds]) => Array.isArray(ds.snapshot));
+  const arrayValues = Array.isArray(activeStep?.variables?.arr)
+    ? activeStep.variables.arr
+    : (activeArrayEntry ? activeArrayEntry[1].snapshot : null);
+
+  if (!matched) {
+    return {
+      detected: false,
+      id: 'generic',
+      name: trace?.algorithm && !/Custom Script|JavaScript Runtime/i.test(trace.algorithm)
+        ? trace.algorithm
+        : 'Generic Program Execution',
+      category: `${String(language || 'code').toUpperCase()} Control Flow`,
+      visualKind: arrayValues ? 'array' : 'generic',
+      summary: 'No specific textbook sorting/searching/graph pattern was classified. Showing authentic step-by-step variable, line, and control-flow progression without forced categorization.',
+      complexity: {
+        best: trace?.stats?.timeComplexity || 'Dynamic',
+        average: trace?.stats?.timeComplexity || 'Dynamic',
+        worst: trace?.stats?.timeComplexity || 'Dynamic',
+        space: trace?.stats?.spaceComplexity || 'Dynamic'
+      },
+      stability: trace?.stats?.stability || 'N/A',
+      inPlace: trace?.stats?.inPlace ?? true,
+      invariants: ['Execution advances strictly along valid runtime statements.'],
+      metrics: {
+        comparisons,
+        swaps,
+        currentDepth,
+        maxDepth,
+        stepNumber: boundedEnd >= 0 ? boundedEnd + 1 : 0,
+        totalSteps: steps.length
+      },
+      arrayValues,
+      comparingIndices: activeStep?.variables?.comparing || [],
+      swappedIndices: activeStep?.variables?.swapped || [],
+      sortedCount: typeof activeStep?.variables?.i === 'number' && /sort/i.test(code) ? activeStep.variables.i : 0,
+      stepExplanation: activeStep?.description || 'Run or step through code to inspect live runtime state.'
+    };
+  }
+
+  // Extract array pointer indicators if present
+  const vars = { ...(reconstructed?.variables || {}), ...(activeStep?.variables || {}) };
+  const pointers = [];
+  for (const key of ['i', 'j', 'low', 'mid', 'high', 'left', 'right', 'minIdx', 'pivot']) {
+    if (typeof vars[key] === 'number' && Number.isInteger(vars[key]) && vars[key] >= 0) {
+      pointers.push({ name: key, index: vars[key] });
+    }
+  }
+
+  let sortedFromRight = 0;
+  if (matched.id === 'bubble_sort' && typeof vars.i === 'number' && Array.isArray(arrayValues)) {
+    sortedFromRight = Math.max(0, Math.min(arrayValues.length, vars.i));
+  }
+
+  return {
+    detected: true,
+    ...matched,
+    metrics: {
+      comparisons,
+      swaps,
+      currentDepth,
+      maxDepth,
+      stepNumber: boundedEnd >= 0 ? boundedEnd + 1 : 0,
+      totalSteps: steps.length
+    },
+    arrayValues,
+    comparingIndices: vars.comparing || [],
+    swappedIndices: vars.swapped || [],
+    pointers,
+    sortedFromRight,
+    stepExplanation: activeStep?.description || `Step ${boundedEnd + 1}`
+  };
+}
