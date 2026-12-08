@@ -493,10 +493,34 @@ export async function markWebhookEvent(provider, deliveryId, updates) {
 // 6. AI USAGE (ATOMIC CONCURRENCY-SAFE QUOTA ENFORCEMENT)
 // ============================================================================
 
+function requireLeaseStorage(lease) {
+  if (lease && !isMongoConnected()) {
+    throw Object.assign(new Error('Durable AI quota storage unavailable.'), { status: 503, expose: true });
+  }
+}
+
+// Legacy assistants reserve unnamed slots. They must never settle a leased slot.
+function reservedSlotFilter(lease, committing) {
+  if (!lease) return { $expr: { $gt: ['$reservedCount', { $size: { $ifNull: ['$leases', []] } }] } };
+  return { leases: { $elemMatch: { token: lease.token, ...(committing && { until: { $gt: new Date() } }) } } };
+}
+
+async function reclaimExpiredSlots(accountId, assistantType) {
+  const now = new Date();
+  const expired = { $filter: { input: '$leases', as: 'lease', cond: { $lte: ['$$lease.until', now] } } };
+  await AiUsage.updateMany({ accountId, assistantType, 'leases.until': { $lte: now } }, [{ $set: {
+    reservedCount: { $subtract: ['$reservedCount', { $size: expired }] },
+    leases: { $filter: { input: '$leases', as: 'lease', cond: { $gt: ['$$lease.until', now] } } }
+  } }]);
+}
+
 export async function getAiUsageRecord(accountId, assistantType, periodKey) {
   const key = `${accountId}:${assistantType}:${periodKey}`;
   if (isMongoConnected()) {
-    return AiUsage.findOne({ accountId, assistantType, periodKey }).lean();
+    const record = await AiUsage.findOne({ accountId, assistantType, periodKey }).lean();
+    if (!record?.leases?.some(l => l.until <= new Date())) return record;
+    await reclaimExpiredSlots(accountId, assistantType);
+    return AiUsage.findById(key).lean();
   }
   const local = getLocalStore();
   return clone(local.aiUsage[key] || null);
@@ -505,9 +529,10 @@ export async function getAiUsageRecord(accountId, assistantType, periodKey) {
 /**
  * Atomically reserves 1 AI message slot if (usedCount + reservedCount) < quotaLimit.
  */
-export async function reserveAiQuota({ accountId, assistantType, periodKey, quotaLimit, resetAt }) {
+export async function reserveAiQuota({ accountId, assistantType, periodKey, quotaLimit, resetAt, lease }) {
   const key = `${accountId}:${assistantType}:${periodKey}`;
   return withResourceLock(`aiusage:${accountId}:${assistantType}`, async () => {
+    requireLeaseStorage(lease);
     if (quotaLimit <= 0) {
       return { allowed: false, usedCount: 0, reservedCount: 0, quotaLimit };
     }
@@ -541,6 +566,7 @@ export async function reserveAiQuota({ accountId, assistantType, periodKey, quot
       }
 
       // Atomic conditional increment using expression filter
+      await reclaimExpiredSlots(accountId, assistantType);
       const updated = await AiUsage.findOneAndUpdate(
         {
           accountId,
@@ -548,7 +574,7 @@ export async function reserveAiQuota({ accountId, assistantType, periodKey, quot
           periodKey,
           $expr: { $lt: [{ $add: ['$usedCount', '$reservedCount'] }, quotaLimit] }
         },
-        { $inc: { reservedCount: 1 } },
+        { $inc: { reservedCount: 1 }, ...(lease && { $push: { leases: lease } }) },
         { new: true, lean: true }
       );
       if (!updated) {
@@ -596,13 +622,15 @@ export async function reserveAiQuota({ accountId, assistantType, periodKey, quot
   });
 }
 
-export async function commitAiQuota({ accountId, assistantType, periodKey, inputTokens = 0, outputTokens = 0, estimatedCostUsd = 0 }) {
+export async function commitAiQuota({ accountId, assistantType, periodKey, inputTokens = 0, outputTokens = 0, estimatedCostUsd = 0, lease, session }) {
   const key = `${accountId}:${assistantType}:${periodKey}`;
   return withResourceLock(`aiusage:${accountId}:${assistantType}`, async () => {
+    requireLeaseStorage(lease);
     if (isMongoConnected()) {
       return AiUsage.findOneAndUpdate(
-        { accountId, assistantType, periodKey },
+        { accountId, assistantType, periodKey, ...reservedSlotFilter(lease, true) },
         {
+          ...(lease && { $pull: { leases: { token: lease.token } } }),
           $inc: {
             usedCount: 1,
             reservedCount: -1,
@@ -611,7 +639,7 @@ export async function commitAiQuota({ accountId, assistantType, periodKey, input
             estimatedCostUsd: Math.max(0, estimatedCostUsd)
           }
         },
-        { new: true, lean: true }
+        { new: true, lean: true, session }
       );
     }
     const local = getLocalStore();
@@ -627,13 +655,14 @@ export async function commitAiQuota({ accountId, assistantType, periodKey, input
   });
 }
 
-export async function rollbackAiQuota({ accountId, assistantType, periodKey }) {
+export async function rollbackAiQuota({ accountId, assistantType, periodKey, lease }) {
   const key = `${accountId}:${assistantType}:${periodKey}`;
   return withResourceLock(`aiusage:${accountId}:${assistantType}`, async () => {
+    requireLeaseStorage(lease);
     if (isMongoConnected()) {
       return AiUsage.findOneAndUpdate(
-        { accountId, assistantType, periodKey, reservedCount: { $gt: 0 } },
-        { $inc: { reservedCount: -1 } },
+        { accountId, assistantType, periodKey, ...reservedSlotFilter(lease, false) },
+        { $inc: { reservedCount: -1 }, ...(lease && { $pull: { leases: { token: lease.token } } }) },
         { new: true, lean: true }
       );
     }

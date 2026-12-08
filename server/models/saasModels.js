@@ -175,10 +175,11 @@ webhookEventSchema.index({ provider: 1, deliveryId: 1 }, { unique: true });
 const aiUsageSchema = new mongoose.Schema({
   _id: String,
   accountId: { type: String, required: true },
-  assistantType: { type: String, required: true, enum: ['shared', 'mentor', 'xyz'] },
+  assistantType: { type: String, required: true, enum: ['shared', 'mentor', 'xyz', 'speech'] },
   periodKey: { type: String, required: true }, // e.g., '2026-11', '2026-11-30', or 'lifetime'
   usedCount: { type: Number, required: true, default: 0, min: 0 },
   reservedCount: { type: Number, required: true, default: 0, min: 0 },
+  leases: { type: [new mongoose.Schema({ token: String, until: Date }, { _id: false })], default: undefined },
   quotaLimit: { type: Number, required: true, min: 0 },
   totalInputTokens: { type: Number, default: 0, min: 0 },
   totalOutputTokens: { type: Number, default: 0, min: 0 },

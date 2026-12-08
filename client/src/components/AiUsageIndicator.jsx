@@ -39,7 +39,7 @@ export default function AiUsageIndicator({ quota, plan = 'free', onUpgrade, labe
       </div>
 
       <div className="ai-usage-meta">
-        <span><Clock size={12} /> {resetLabel}{quota.shared ? ' · Shared: XYZ & Mentor' : ''}</span>
+        <span><Clock size={12} /> {resetLabel}{quota.shared ? ' · Shared AI allowance' : ''}</span>
         {(quota.exhausted || (normalizedPlan === 'free' && remaining <= 1)) && onUpgrade && (
           <button type="button" className="ai-upgrade-link" onClick={onUpgrade}>
             {quota.exhausted ? 'Upgrade to Pro' : 'Get more'} <ArrowUpRight size={13} />

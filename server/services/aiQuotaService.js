@@ -4,7 +4,7 @@ import { getAccount, saasStore } from '../models/index.js';
 import { getQuotaPeriodWindow } from './entitlementService.js';
 
 export const SHARED_QUOTA_KEY = 'shared';
-const VALID_ASSISTANT_TYPES = new Set(['xyz', 'mentor']);
+const VALID_ASSISTANT_TYPES = new Set(['xyz', 'mentor', 'interviewer']);
 const idempotentReservationCache = new Map();
 const IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
 
@@ -52,7 +52,7 @@ export async function getSharedAiQuotaStatus(accountOrId, requestedAssistant = '
     shared: true,
     assistantType: VALID_ASSISTANT_TYPES.has(requestedAssistant) ? requestedAssistant : SHARED_QUOTA_KEY,
     scope: 'all_ai_assistants',
-    coveredAssistants: ['xyz', 'mentor'],
+    coveredAssistants: [...VALID_ASSISTANT_TYPES],
     tier: lifecycle.tier,
     planId: lifecycle.planId,
     limit,
@@ -71,7 +71,7 @@ export async function getSharedAiQuotaStatus(accountOrId, requestedAssistant = '
 /**
  * Atomically reserves 1 shared AI interaction slot across XYZ and AI Mentor before calling Azure AI Foundry.
  */
-export async function reserveSharedAiQuotaSlot(accountOrId, assistantType = 'mentor', { now = new Date(), clientRequestId = null } = {}) {
+export async function reserveSharedAiQuotaSlot(accountOrId, assistantType = 'mentor', { now = new Date(), clientRequestId = null, lease } = {}) {
   const resolved = await resolveAccountAndPolicy(accountOrId);
   if (!resolved) {
     throw Object.assign(new Error('Please sign in or refresh your session.'), { status: 401, expose: true });
@@ -98,7 +98,7 @@ export async function reserveSharedAiQuotaSlot(accountOrId, assistantType = 'men
     assistantType: SHARED_QUOTA_KEY,
     periodKey,
     quotaLimit: policy.limit,
-    resetAt
+    resetAt, lease
   });
 
   if (!res.allowed) {
@@ -134,6 +134,7 @@ export async function reserveSharedAiQuotaSlot(accountOrId, assistantType = 'men
     quotaLimit: policy.limit,
     resetAt,
     tier: lifecycle.tier,
+    lease,
     clientRequestId: clientRequestId || null
   };
 
@@ -159,19 +160,20 @@ export function recordIdempotentAiResponse(reservation, responsePayload) {
   });
 }
 
-export async function finalizeSharedAiQuotaSlot(reservation, { success, inputTokens = 0, outputTokens = 0, estimatedCostUsd = 0 } = {}) {
+export async function finalizeSharedAiQuotaSlot(reservation, { success, inputTokens = 0, outputTokens = 0, estimatedCostUsd = 0, session } = {}) {
   if (!reservation || reservation.deduplicated) return null;
   const aiCfg = getAiConfig();
   const key = reservation.quotaKey || SHARED_QUOTA_KEY;
 
-  if (success || aiCfg.countFailedUsage) {
+  // A leased interaction is billable only alongside its persisted result.
+  if (success || (!reservation.lease && aiCfg.countFailedUsage)) {
     return saasStore.commitAiQuota({
       accountId: reservation.accountId,
       assistantType: key,
       periodKey: reservation.periodKey,
       inputTokens,
       outputTokens,
-      estimatedCostUsd
+      estimatedCostUsd, lease: reservation.lease, session
     });
   }
 
@@ -182,7 +184,7 @@ export async function finalizeSharedAiQuotaSlot(reservation, { success, inputTok
   return saasStore.rollbackAiQuota({
     accountId: reservation.accountId,
     assistantType: key,
-    periodKey: reservation.periodKey
+    periodKey: reservation.periodKey, lease: reservation.lease
   });
 }
 

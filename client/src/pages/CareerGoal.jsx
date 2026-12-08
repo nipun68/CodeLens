@@ -26,7 +26,7 @@ export default function CareerGoal({ account, notify, navigate }) {
     'System & API Design': 50
   });
 
-  const isPro = account?.subscription?.plan === 'pro';
+  const isPro = Boolean(account.entitlements?.features?.interviewPrepAdvanced);
 
   const loadGoal = async () => {
     setLoading(true);
@@ -255,7 +255,7 @@ export default function CareerGoal({ account, notify, navigate }) {
           <ul className="career-questions">
             {(goal?.interviewQuestions || []).map(q => <li key={q}>{q}</li>)}
           </ul>
-          {!isPro && (
+          {isPro ? <Button variant="secondary" icon={ArrowRight} onClick={() => navigate('interviewer')}>Open Interview Studio</Button> : (
             <div className="career-pro-nudge">
               <LockKeyhole size={15} />
               <span>Unlock full interview question sets, Company Goal Mode, and personalized AI Mentor drills with Pro.</span>

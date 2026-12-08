@@ -117,6 +117,7 @@ export function sanitizeAiOutput(text = '', env = process.env) {
     env.FOUNDRY_API_KEY,
     env.AZURE_OPENAI_API_KEY,
     env.AZURE_AI_SEARCH_API_KEY,
+    env.AZURE_SPEECH_KEY,
     env.JWT_SECRET,
     env.RAZORPAY_KEY_SECRET,
     env.RAZORPAY_WEBHOOK_SECRET,
@@ -419,6 +420,9 @@ function buildCompletionPayload({ cfg, messages, temperature, requestedMaxTokens
     }
     if (!profile.omitReasoningEffort && profile.reasoningEffort) {
       respPayload.reasoning = { effort: profile.reasoningEffort };
+    }
+    if (responseFormat?.type === 'json_schema') {
+      respPayload.text = { format: { type: 'json_schema', ...responseFormat.json_schema } };
     }
     return respPayload;
   }
@@ -812,9 +816,11 @@ export class AIService {
             attempt: attempt + 1,
             httpStatus: res.status,
             contentType: responseContentType,
-            providerCode: providerCode || null,
-            providerParam: providerParam || null,
-            providerMessage: sanitizeDiagMessage(providerMsg || rawErrText, this.env),
+            ...(assistantType !== 'interviewer' && {
+              providerCode: providerCode || null,
+              providerParam: providerParam || null,
+              providerMessage: sanitizeDiagMessage(providerMsg || rawErrText, this.env)
+            }),
             durationMs: Date.now() - attemptStart
           });
 
@@ -913,9 +919,9 @@ export class AIService {
         }
 
         const extracted = extractCompletionText(payload);
-        const promptToks = Number(payload?.usage?.prompt_tokens ?? inputTokensEstimate);
-        const compToks = Number(payload?.usage?.completion_tokens ?? 0);
-        const reasonToks = Number(payload?.usage?.completion_tokens_details?.reasoning_tokens ?? 0);
+        const promptToks = Number(payload?.usage?.prompt_tokens ?? payload?.usage?.input_tokens ?? inputTokensEstimate);
+        const compToks = Number(payload?.usage?.completion_tokens ?? payload?.usage?.output_tokens ?? 0);
+        const reasonToks = Number(payload?.usage?.completion_tokens_details?.reasoning_tokens ?? payload?.usage?.output_tokens_details?.reasoning_tokens ?? 0);
 
         if (!extracted.text || !extracted.text.trim()) {
           if (extracted.finishReason === 'content_filter' || extracted.promptFiltered) {
@@ -971,9 +977,9 @@ export class AIService {
 
         const content = sanitizeAiOutput(extracted.text, this.env);
         const estimated = this.estimateUsage(normalizedMessages, content);
-        const inputTokens = Number(payload?.usage?.prompt_tokens ?? estimated.inputTokens);
-        const outputTokens = Number(payload?.usage?.completion_tokens ?? estimated.outputTokens);
-        const reasoningTokens = Number(payload?.usage?.completion_tokens_details?.reasoning_tokens ?? 0);
+        const inputTokens = Number(payload?.usage?.prompt_tokens ?? payload?.usage?.input_tokens ?? estimated.inputTokens);
+        const outputTokens = Number(payload?.usage?.completion_tokens ?? payload?.usage?.output_tokens ?? estimated.outputTokens);
+        const reasoningTokens = Number(payload?.usage?.completion_tokens_details?.reasoning_tokens ?? payload?.usage?.output_tokens_details?.reasoning_tokens ?? 0);
         const estimatedCostUsd = Number((
           (inputTokens / 1000) * cfg.inputCostPer1kUsd +
           (outputTokens / 1000) * cfg.outputCostPer1kUsd

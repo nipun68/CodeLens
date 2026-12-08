@@ -122,7 +122,7 @@ function buildInitialObjectives(template) {
 export async function getOrInitCareerGoal(account) {
   let goal = await saasStore.getLearningGoal(account._id);
   const sub = await getSubscriptionStatus(account);
-  const isPro = sub?.tier === 'pro';
+  const features = sub.planConfig.entitlements;
 
   if (!goal) {
     const template = CAREER_GOALS_CATALOG['software-engineer-intern'];
@@ -145,9 +145,9 @@ export async function getOrInitCareerGoal(account) {
     roleTitle: goal.targetRole === 'custom' && goal.customRoleTitle ? goal.customRoleTitle : template.title,
     roleSummary: template.summary,
     dsaFocus: template.dsaFocus,
-    interviewQuestions: isPro ? template.interviewQuestions : template.interviewQuestions.slice(0, 1),
-    companyGoalModeAvailable: isPro,
-    analyticsAvailable: isPro,
+    interviewQuestions: features.interviewPrepAdvanced ? template.interviewQuestions : template.interviewQuestions.slice(0, 1),
+    companyGoalModeAvailable: features.companyGoalMode,
+    analyticsAvailable: features.learningAnalytics,
     disclaimer: DISCLAIMER_NOTE,
     catalog: Object.values(CAREER_GOALS_CATALOG).map(g => ({
       id: g.id,

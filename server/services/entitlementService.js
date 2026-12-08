@@ -153,6 +153,7 @@ export async function buildEntitlementSummary(accountOrId) {
     features: lifecycle.planConfig.entitlements,
     aiQuota: {
       shared: sharedQuota,
+      interviewer: { ...sharedQuota, assistantType: 'interviewer' },
       mentor: { ...sharedQuota, assistantType: 'mentor' },
       xyz: { ...sharedQuota, assistantType: 'xyz' }
     },

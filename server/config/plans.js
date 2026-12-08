@@ -136,6 +136,7 @@ export function getPlansConfig(env = process.env) {
 
   const buildSharedQuotaSpec = (limit, period) => ({
     shared: { limit, period },
+    interviewer: { limit, period, shared: true },
     mentor: { limit, period, shared: true },
     xyz: { limit, period, shared: true }
   });
