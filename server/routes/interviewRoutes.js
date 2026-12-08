@@ -1,13 +1,15 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { requireAuth } from '../middleware/authMiddleware.js';
 import { getAccount, isMongoConnected } from '../models/index.js';
 import { getSubscriptionStatus } from '../services/entitlementService.js';
+import { getResumeLimits } from '../services/resumeParserService.js';
 import {
   createSession, createAdaptiveSession, listSessions, getSession, saveAnswer, completeSession,
   postNextQuestion, runCodingSolution, submitCodingSolution,
   getSpeechStatus, postSpeechPreview, postSpeechToken, postTurnSpeech,
-  postProctoringEvents
+  postProctoringEvents,
+  getInterviewTypesMeta, uploadResume, getLatestResume, getResume, patchResume, removeResume
 } from '../controllers/interviewController.js';
 
 const perUserKey = req => req.accountId || ipKeyGenerator(req.ip || '127.0.0.1');
@@ -48,6 +50,20 @@ const interviewTurnLimiter = rateLimit({
   message: { error: 'Interview turn limit reached. Wait a moment before submitting or advancing.' }
 });
 
+const resumeUploadLimiter = rateLimit({
+  windowMs: 60000,
+  limit: 10,
+  keyGenerator: perUserKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Resume analysis limit reached. Wait a minute before uploading another resume.' }
+});
+
+const resumeBinaryParser = express.raw({
+  type: ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/octet-stream'],
+  limit: getResumeLimits().maxBytes + 4096
+});
+
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 router.use(requireAuth, async (req, res, next) => {
@@ -64,13 +80,19 @@ router.use(requireAuth, async (req, res, next) => {
   req.completedReportsOnly = !subscription.planConfig.entitlements.interviewPrepAdvanced;
   next();
 });
+router.get('/types', getInterviewTypesMeta);
 router.get('/speech/status', getSpeechStatus);
 router.get('/', listSessions);
+router.get('/resume/latest', getLatestResume);
+router.get('/resume/:profileId', getResume);
+router.delete('/resume/:profileId', removeResume);
 router.get('/:id', getSession);
 router.use((req, res, next) => {
   if (req.completedReportsOnly) return res.status(403).json({ code: 'FEATURE_LOCKED', error: 'Interview practice requires an active Pro or Pro Max plan.' });
   next();
 });
+router.post('/resume/upload', resumeUploadLimiter, resumeBinaryParser, uploadResume);
+router.patch('/resume/:profileId', interviewTurnLimiter, patchResume);
 router.post('/speech/preview', speechLimiter, postSpeechPreview);
 router.post('/:id/speech/token', speechLimiter, postSpeechToken);
 router.post('/:id/speech/tts', speechLimiter, postTurnSpeech);

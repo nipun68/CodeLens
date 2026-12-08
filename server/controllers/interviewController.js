@@ -2,10 +2,22 @@ import mongoose from 'mongoose';
 import { InterviewSession } from '../models/interviewModels.js';
 import { getAiConfig } from '../config/aiConfig.js';
 import { difficulties, experienceLevels, interviewTopics, selectQuestions } from '../services/interviewQuestions.js';
+import { ADAPTIVE_DIFFICULTIES, INTERVIEW_MODES, INTERVIEW_TYPES, INTERVIEW_TYPE_IDS, getInterviewTypeConfig } from '../services/interviewTypes.js';
+import { cleanInterviewText, turnLimit } from '../services/interviewAssessment.js';
 import { CAREER_GOALS_CATALOG } from '../services/careerGoalService.js';
 import { adaptiveDetail, assessAnswer, finishAdaptive, nextQuestion, runCodingTurn, submitCodingTurn } from '../services/adaptiveInterviewService.js';
+import { buildInterviewBlueprint } from '../services/interviewBlueprintService.js';
 import { getSpeechStatusSummary, issueSessionSpeechToken, synthesizeTurnSpeech, synthesizeVoicePreview } from '../services/interviewSpeechService.js';
 import { recordProctoringBatch, validateStartProctoring } from '../services/interviewProctoringService.js';
+import { getResumeLimits } from '../services/resumeParserService.js';
+import {
+  analyzeAndStoreResume,
+  deleteOwnedResumeProfile,
+  getLatestOwnedResumeProfile,
+  getOwnedResumeProfile,
+  publicResumeProfile,
+  updateOwnedResumeProfile
+} from '../services/resumeAnalysisService.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const validId = id => typeof id === 'string' && mongoose.isObjectIdOrHexString(id);
@@ -42,29 +54,118 @@ export const createSession = (req, res) => startSession(req, res, false);
 export const createAdaptiveSession = (req, res) => startSession(req, res, true);
 
 async function startSession(req, res, adaptive) {
-  fields(req.body, ['topics', 'experienceLevel', 'difficulty', 'durationMinutes', ...(adaptive ? ['role', 'includeCoding', 'proctoring'] : [])]);
-  const { topics, experienceLevel, difficulty, durationMinutes } = req.body;
+  fields(req.body, [
+    'topics', 'experienceLevel', 'difficulty', 'durationMinutes',
+    ...(adaptive ? ['role', 'customRole', 'includeCoding', 'proctoring', 'interviewMode', 'interviewType', 'targetCompany', 'jobDescription', 'resumeProfileId'] : [])
+  ]);
+  const { experienceLevel, difficulty, durationMinutes } = req.body;
+  const interviewMode = adaptive ? (req.body.interviewMode || 'topic') : 'topic';
+  const interviewType = adaptive ? (req.body.interviewType || 'technical') : 'technical';
+
+  if (adaptive && !INTERVIEW_MODES.includes(interviewMode)) {
+    throw fail(400, 'Invalid interviewMode. Choose topic or resume.');
+  }
+  if (adaptive && !INTERVIEW_TYPE_IDS.includes(interviewType)) {
+    throw fail(400, `Invalid interviewType. Choose from: ${INTERVIEW_TYPE_IDS.join(', ')}.`);
+  }
+
+  let topics = req.body.topics;
+  if (adaptive && topics === undefined && (interviewMode === 'resume' || interviewType !== 'technical')) {
+    topics = ['systems', 'algorithms'];
+  }
   if (!Array.isArray(topics) || !topics.length || topics.length > interviewTopics.length ||
       !topics.every(t => interviewTopics.includes(t)) || new Set(topics).size !== topics.length) {
     throw fail(400, `Choose distinct topics from: ${interviewTopics.join(', ')}.`);
   }
-  if (!experienceLevels.includes(experienceLevel) || !difficulties.includes(difficulty) ||
+  const validDiff = adaptive ? ADAPTIVE_DIFFICULTIES.includes(difficulty) : difficulties.includes(difficulty);
+  if (!experienceLevels.includes(experienceLevel) || !validDiff ||
       !Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 120) {
     throw fail(400, 'Invalid experience level, difficulty or duration (5–120 whole minutes).');
   }
   if (adaptive && req.body.includeCoding !== undefined && typeof req.body.includeCoding !== 'boolean') {
     throw fail(400, 'includeCoding must be a boolean.');
   }
-  const includeCoding = Boolean(adaptive && req.body.includeCoding);
+  const typeCfg = getInterviewTypeConfig(interviewType);
+  const includeCoding = Boolean(adaptive && typeCfg.supportsCoding && (interviewType === 'coding' || req.body.includeCoding));
   const proctoring = adaptive ? validateStartProctoring(req.body.proctoring) : null;
   const requestKey = req.get('Idempotency-Key');
   const role = req.body.role;
-  if (adaptive && (!requestKey || typeof role !== 'string' || !Object.hasOwn(CAREER_GOALS_CATALOG, role) || role === 'custom')) {
-    throw fail(400, 'Adaptive sessions require a career catalog role and a UUID Idempotency-Key.');
+  let customRole = '';
+  if (adaptive) {
+    if (!requestKey || typeof role !== 'string') {
+      throw fail(400, 'Adaptive sessions require a target role and a UUID Idempotency-Key.');
+    }
+    if (role === 'custom') {
+      if (typeof req.body.customRole !== 'string' || cleanInterviewText(req.body.customRole).trim().length < 2) {
+        throw fail(400, 'Provide a custom target role title (2–100 characters).');
+      }
+      customRole = cleanInterviewText(req.body.customRole).trim().slice(0, 100);
+    } else if (!Object.hasOwn(CAREER_GOALS_CATALOG, role)) {
+      throw fail(400, 'Adaptive sessions require a valid career catalog role or custom role.');
+    }
   }
   if (requestKey !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestKey)) {
     throw fail(400, 'Idempotency-Key must be a UUID.');
   }
+
+  let targetCompany = '';
+  if (adaptive && req.body.targetCompany !== undefined && req.body.targetCompany !== null && req.body.targetCompany !== '') {
+    if (typeof req.body.targetCompany !== 'string' || req.body.targetCompany.length > 100) {
+      throw fail(400, 'targetCompany must be 100 characters or fewer.');
+    }
+    targetCompany = cleanInterviewText(req.body.targetCompany).trim().slice(0, 80);
+  }
+  let jobDescription = '';
+  if (adaptive && req.body.jobDescription !== undefined && req.body.jobDescription !== null && req.body.jobDescription !== '') {
+    if (typeof req.body.jobDescription !== 'string' || req.body.jobDescription.length > 5000) {
+      throw fail(400, 'jobDescription must be 5000 characters or fewer.');
+    }
+    jobDescription = req.body.jobDescription;
+  }
+
+  let resumeDoc = null;
+  const resumeProfileId = adaptive && req.body.resumeProfileId ? String(req.body.resumeProfileId) : null;
+  if (adaptive && (interviewMode === 'resume' || resumeProfileId)) {
+    if (!resumeProfileId) {
+      throw fail(400, 'Upload and confirm your resume before starting a resume-based interview.');
+    }
+    resumeDoc = await getOwnedResumeProfile(req.accountId, resumeProfileId);
+    if (!resumeDoc) {
+      throw fail(404, 'Resume profile not found or expired.');
+    }
+  } else if (adaptive && interviewType === 'resume_deep_dive') {
+    throw fail(400, 'Resume Deep Dive interviews require an analyzed resume profile.');
+  }
+
+  const useBlueprint = Boolean(
+    adaptive && (
+      interviewMode === 'resume' ||
+      interviewType !== 'technical' ||
+      difficulty === 'adaptive' ||
+      customRole ||
+      targetCompany ||
+      jobDescription ||
+      resumeDoc
+    )
+  );
+  const blueprint = useBlueprint
+    ? buildInterviewBlueprint({
+        interviewMode,
+        interviewType,
+        role,
+        customRole,
+        targetCompany,
+        jobDescription,
+        experienceLevel,
+        difficulty,
+        includeCoding,
+        topics,
+        resumeDoc,
+        plannedTurns: turnLimit({ topics, durationMinutes }),
+        sanitize: cleanInterviewText
+      })
+    : undefined;
+
   const deadline = new Date(Date.now() + durationMinutes * 60000);
   const expiresAt = new Date(+deadline + getAiConfig().conversationRetentionDays * 86400000);
   await InterviewSession.init(); // Creation retries rely on the owner/key unique index.
@@ -72,12 +173,29 @@ async function startSession(req, res, adaptive) {
   try {
     session = (await InterviewSession.create({
       userId: req.accountId, requestKey, experienceLevel, difficulty, durationMinutes, deadline, expiresAt,
-      ...(adaptive ? { mode: 'adaptive', includeCoding, role, topics, turns: [], ...(proctoring && { proctoring }) } : { questions: selectQuestions(topics, difficulty) })
+      ...(adaptive
+        ? {
+            mode: 'adaptive',
+            interviewMode,
+            interviewType,
+            includeCoding,
+            role,
+            ...(customRole && { customRole }),
+            ...(targetCompany && { targetCompany }),
+            ...(resumeDoc && { resumeProfileId: String(resumeDoc._id) }),
+            ...(blueprint && { blueprint }),
+            topics,
+            turns: [],
+            ...(proctoring && { proctoring })
+          }
+        : { questions: selectQuestions(topics, difficulty) })
     })).toObject();
   } catch (err) {
     if (!requestKey || err.code !== 11000) throw err;
     session = await InterviewSession.findOne({ ...owner(req), requestKey }).lean();
     if (!session || (session.mode === 'adaptive') !== adaptive || Boolean(session.includeCoding) !== includeCoding || session.role !== role ||
+        (session.interviewMode || 'topic') !== interviewMode || (session.interviewType || 'technical') !== interviewType ||
+        (session.customRole || '') !== customRole || (session.resumeProfileId || null) !== (resumeDoc ? String(resumeDoc._id) : null) ||
         session.experienceLevel !== experienceLevel || session.difficulty !== difficulty ||
         Boolean(session.proctoring?.enabled) !== Boolean(proctoring?.enabled) ||
         session.durationMinutes !== durationMinutes || (session.topics || session.questions.map(q => q.topic)).join() !== topics.join()) {
@@ -96,7 +214,7 @@ export async function listSessions(req, res) {
     filter._id = { $lt: req.query.before };
   }
   const sessions = await InterviewSession.find(filter)
-    .select('createdAt completedAt deadline status difficulty experienceLevel durationMinutes evaluation mode role report.score')
+    .select('createdAt completedAt deadline status difficulty experienceLevel durationMinutes evaluation mode interviewMode interviewType role customRole targetCompany report.score')
     .sort({ _id: -1 }).limit(21).lean();
   const page = sessions.slice(0, 20).map(({ _id: id, ...summary }) => ({ id, ...summary }));
   res.json({ sessions: page, nextCursor: sessions.length > 20 ? page.at(-1).id : null });
@@ -242,4 +360,51 @@ export async function postProctoringEvents(req, res) {
     requestKey: req.get('Idempotency-Key') || null
   });
   res.json({ proctoring });
+}
+
+export async function getInterviewTypesMeta(_req, res) {
+  res.json({
+    types: Object.values(INTERVIEW_TYPES),
+    difficulties: ADAPTIVE_DIFFICULTIES,
+    resumeLimits: getResumeLimits()
+  });
+}
+
+export async function uploadResume(req, res) {
+  let rawName = 'resume.pdf';
+  const hdrName = req.get('X-File-Name');
+  if (hdrName) {
+    try { rawName = decodeURIComponent(hdrName); } catch { rawName = hdrName; }
+  }
+  const consentAccepted = req.get('X-Resume-Consent') === 'true';
+  const result = await analyzeAndStoreResume({
+    accountId: req.accountId,
+    buffer: req.body,
+    mimeType: req.get('Content-Type') || '',
+    fileName: rawName,
+    consentAccepted,
+    signal: attachAbortSignal(res)
+  });
+  res.status(result.deduplicated ? 200 : 201).json(result);
+}
+
+export async function getLatestResume(req, res) {
+  const doc = await getLatestOwnedResumeProfile(req.accountId);
+  res.json({ profile: publicResumeProfile(doc) });
+}
+
+export async function getResume(req, res) {
+  const doc = await getOwnedResumeProfile(req.accountId, req.params.profileId);
+  if (!doc) throw fail(404, 'Resume profile not found.');
+  res.json({ profile: publicResumeProfile(doc) });
+}
+
+export async function patchResume(req, res) {
+  const profile = await updateOwnedResumeProfile(req.accountId, req.params.profileId, req.body);
+  res.json({ profile });
+}
+
+export async function removeResume(req, res) {
+  await deleteOwnedResumeProfile(req.accountId, req.params.profileId);
+  res.json({ deleted: true });
 }
