@@ -164,3 +164,169 @@ const out = compute(4);`;
       assert.equal(proOptimize.success, true);
       assert.ok(proOptimize.structured.optimizedCode);
       assert.equal(proOptimize.structured.strategies.length, 1);
+
+      await assert.rejects(
+        () => runWorkspaceAiAssist({ account: proReloaded, action: 'multi_optimize', code: 'for(let i=0;i<10;i++){}', aiService: mockAi }),
+        (err) => err.status === 403 && err.code === 'FEATURE_LOCKED' && err.requiredPlan === 'pro_max'
+      );
+
+      // Pro Max unlocks multi_optimize with up to 3 strategies & priority flag
+      const maxAcc = await createAccount({ email: `max_${Date.now()}@test.local`, emailVerified: true });
+      await saasStore.upsertUserSubscription(maxAcc._id, {
+        tier: 'pro_max',
+        status: 'active',
+        interval: 'monthly',
+        provider: 'razorpay',
+        currentPeriodEnd: new Date(Date.now() + 86400000).toISOString()
+      });
+      const maxReloaded = await getAccount(maxAcc._id);
+      const maxRes = await runWorkspaceAiAssist({ account: maxReloaded, action: 'multi_optimize', code: 'for(let i=0;i<10;i++){}', aiService: mockAi });
+      assert.equal(maxRes.priorityProcessed, true);
+      assert.equal(maxRes.structured.strategies.length, 2);
+
+      // Expired Pro Max downgrades immediately to Free -> locked from optimize & callStackVisualization
+      await saasStore.upsertUserSubscription(maxAcc._id, {
+        tier: 'pro_max',
+        status: 'active',
+        interval: 'monthly',
+        provider: 'razorpay',
+        currentPeriodEnd: new Date(Date.now() - 3600000).toISOString()
+      });
+      const expiredMaxAcc = await getAccount(maxAcc._id);
+      const expiredMaxSummary = await buildEntitlementSummary(expiredMaxAcc);
+      assert.equal(expiredMaxSummary.plan, 'free');
+      assert.equal(expiredMaxSummary.isExpired, true);
+      assert.equal(expiredMaxSummary.features.callStackVisualization, false);
+      assert.equal(expiredMaxSummary.features.memoryVisualization, false);
+      await assert.rejects(
+        () => runWorkspaceAiAssist({ account: expiredMaxAcc, action: 'optimize', code: 'let x=1;', aiService: mockAi }),
+        (err) => err.status === 403 && err.code === 'FEATURE_LOCKED'
+      );
+
+      // Payment status pending also does not grant Pro access
+      await saasStore.upsertUserSubscription(proAcc._id, {
+        tier: 'pro',
+        status: 'pending',
+        interval: 'monthly',
+        provider: 'razorpay',
+        currentPeriodEnd: new Date(Date.now() + 86400000).toISOString()
+      });
+      const pendingSummary = await buildEntitlementSummary(await getAccount(proAcc._id));
+      assert.equal(pendingSummary.plan, 'free');
+      assert.equal(pendingSummary.features.aiCodeOptimization, false);
+    } finally {
+      if (prevDataFile === undefined) delete process.env.DATA_FILE; else process.env.DATA_FILE = prevDataFile;
+      if (prevMongo === undefined) delete process.env.MONGODB_URI; else process.env.MONGODB_URI = prevMongo;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('HTTP E2E: unauthenticated & Free users are blocked from Pro endpoints while frontend permission spoofing fails', async () => {
+    const dir = await mkdtemp(path.join(process.env.TMPDIR || tmpdir(), 'codelens-ws-http-'));
+    const reservation = net.createServer();
+    await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+    const port = reservation.address().port;
+    await new Promise(resolve => reservation.close(resolve));
+
+    const env = {
+      ...process.env,
+      PORT: String(port),
+      MONGODB_URI: '',
+      JWT_SECRET: 'workspace-intelligence-http-secret-32-chars',
+      APP_URL: `http://localhost:${port}`,
+      FRONTEND_URL: `http://localhost:${port}`,
+      NODE_ENV: 'test',
+      DATA_FILE: path.join(dir, 'store.json'),
+      DEMO_BILLING: 'true',
+      RAZORPAY_ENABLED: 'false',
+      RAZORPAY_KEY_ID: '',
+      RAZORPAY_KEY_SECRET: '',
+      STRIPE_SECRET_KEY: '',
+      APPLICATIONINSIGHTS_ENABLED: 'false',
+      APPLICATIONINSIGHTS_CONNECTION_STRING: '',
+      RAG_ENABLED: 'false'
+    };
+
+    const server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    await new Promise((resolve, reject) => {
+      let logs = '';
+      const t = setTimeout(() => reject(new Error(`Server boot timed out: ${logs}`)), 20000);
+      server.stdout.on('data', d => {
+        logs += d;
+        if (logs.includes('DevPulse API:')) { clearTimeout(t); resolve(); }
+      });
+      server.stderr.on('data', d => { logs += d; });
+      server.once('exit', code => { clearTimeout(t); reject(new Error(`Exited ${code}: ${logs}`)); });
+    });
+
+    try {
+      const base = `http://127.0.0.1:${port}/api`;
+
+      // Unauthenticated blocked with 401
+      const unauthAi = await fetch(`${base}/ai/workspace/assist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'optimize', code: 'let x=1;', language: 'javascript' })
+      });
+      assert.equal(unauthAi.status, 401);
+
+      const unauthCompare = await fetch(`${base}/v1/execution/compare`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ originalCode: 'let x=1;', optimizedCode: 'let x=1;', language: 'javascript' })
+      });
+      assert.equal(unauthCompare.status, 401);
+
+      // Create Free session
+      const guestRes = await fetch(`${base}/session`);
+      assert.equal(guestRes.status, 200);
+      const cookie = guestRes.headers.get('set-cookie').split(';')[0];
+
+      // Spoofed plan in body cannot unlock Pro AI or Compare
+      const freeOptRes = await fetch(`${base}/ai/workspace/assist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          action: 'optimize',
+          code: 'let arr = [5, 2, 1];',
+          language: 'javascript',
+          plan: 'pro_max',
+          entitlements: { aiCodeOptimization: true }
+        })
+      });
+      assert.equal(freeOptRes.status, 403);
+      const lockedData = await freeOptRes.json();
+      assert.equal(lockedData.code, 'FEATURE_LOCKED');
+      assert.equal(lockedData.upgradeUrl, '/#subscription');
+
+      const freeCompareRes = await fetch(`${base}/v1/execution/compare`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ originalCode: 'print(1)', optimizedCode: 'print(1)', language: 'python', plan: 'pro' })
+      });
+      assert.equal(freeCompareRes.status, 403);
+      const compareLocked = await freeCompareRes.json();
+      assert.equal(compareLocked.code, 'FEATURE_LOCKED');
+
+      // Upgrade via demo consent & verify entitlements update dynamically
+      const upRes = await fetch(`${base}/billing/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ confirmDemo: true, interval: 'monthly' })
+      });
+      assert.equal(upRes.status, 200);
+
+      const entRes = await fetch(`${base}/entitlements`, { headers: { Cookie: cookie } });
+      assert.equal(entRes.status, 200);
+      const ent = await entRes.json();
+      assert.equal(ent.plan, 'pro');
+      assert.equal(ent.features.callStackVisualization, true);
+      assert.equal(ent.features.memoryVisualization, true);
+      assert.equal(ent.features.aiCodeOptimization, true);
+    } finally {
+      server.kill();
+      await new Promise(resolve => server.once('exit', resolve));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
