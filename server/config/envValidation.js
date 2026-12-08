@@ -6,12 +6,14 @@
 import { getBillingConfig, validateGatewayEndpointUrl } from './billingConfig.js';
 import { getAiDiagnostics } from './aiConfig.js';
 import { getRagDiagnostics } from './ragConfig.js';
+import { getSpeechDiagnostics } from './speechConfig.js';
 
 export function getEnvironmentAudit(env = process.env) {
   const production = env.NODE_ENV === 'production';
   const billing = getBillingConfig(env);
   const ai = getAiDiagnostics(env);
   const rag = getRagDiagnostics(env);
+  const speech = getSpeechDiagnostics(env);
 
   const jwtSecret = String(env.JWT_SECRET || '').trim();
   const jwtStrong = Boolean(
@@ -70,6 +72,12 @@ export function getEnvironmentAudit(env = process.env) {
       configured: rag.configured,
       searchEndpointValid: rag.searchEndpointValid
     },
+    speech: {
+      enabled: speech.enabled,
+      configured: speech.configured,
+      regionValid: speech.regionValid,
+      endpointValid: speech.endpointValid
+    },
     billing: {
       razorpayEnabled: billing.razorpay.enabled,
       razorpayMode: billing.razorpay.mode,
@@ -127,6 +135,12 @@ export function validateStartupEnv(env = process.env) {
 
   if (audit.rag.enabled && !audit.rag.configured) {
     warnings.push('RAG_ENABLED=true but Azure AI Search credentials (AZURE_AI_SEARCH_ENDPOINT / AZURE_AI_SEARCH_API_KEY) are missing; RAG will degrade cleanly to fallback mode.');
+  }
+  if (!audit.execution.judge0Configured) {
+    warnings.push('JUDGE0_URL is not configured; Interview coding assessments will fail closed with 503 until Judge0 is reachable.');
+  }
+  if (audit.speech.enabled && !audit.speech.configured) {
+    warnings.push('AZURE_SPEECH_ENABLED=true without AZURE_SPEECH_KEY/REGION; Voice mode will remain disabled cleanly.');
   }
   if (billing.razorpay.enabled && !audit.billing.razorpayConfigured && !billing.demoBilling) {
     warnings.push('RAZORPAY_ENABLED=true but Razorpay API keys (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.');
