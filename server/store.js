@@ -109,6 +109,26 @@ export async function connectStore() {
   return 'Local JSON (development mode)';
 }
 
+export function getLocalStore() {
+  return local;
+}
+
+export async function persistLocalStore() {
+  return persist();
+}
+
+const resourceLocks = new Map();
+export async function withResourceLock(key, fn) {
+  const prev = resourceLocks.get(key) || Promise.resolve();
+  const task = prev.catch(() => {}).then(fn);
+  resourceLocks.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (resourceLocks.get(key) === task) resourceLocks.delete(key);
+  }
+}
+
 async function persist() {
   if (!file) return;
   const snapshot = JSON.stringify(local, null, 2);
@@ -140,22 +160,29 @@ export async function findAccountByOAuth(provider, providerId) {
 
 export async function saveAccount(account) {
   if (mongo) {
+    const setFields = {
+      state: account.state,
+      password: account.password,
+      stripeCustomerId: account.stripeCustomerId,
+      emailVerified: account.emailVerified ?? false,
+      verifiedAt: account.verifiedAt ?? null,
+      welcomeSent: account.welcomeSent ?? false,
+      welcomeSentAt: account.welcomeSentAt ?? null,
+      tokenVersion: account.tokenVersion ?? 0,
+      oauth: account.oauth || {}
+    };
+    const updateOps = {
+      $set: setFields,
+      $setOnInsert: { _id: account._id }
+    };
+    if (account.email) {
+      setFields.email = account.email;
+    } else {
+      updateOps.$unset = { email: 1 };
+    }
     await Account.updateOne(
       { _id: account._id },
-      {
-        $set: {
-          state: account.state,
-          email: account.email,
-          password: account.password,
-          stripeCustomerId: account.stripeCustomerId,
-          emailVerified: account.emailVerified ?? false,
-          verifiedAt: account.verifiedAt ?? null,
-          welcomeSent: account.welcomeSent ?? false,
-          welcomeSentAt: account.welcomeSentAt ?? null,
-          tokenVersion: account.tokenVersion ?? 0,
-          oauth: account.oauth || {}
-        }
-      },
+      updateOps,
       { upsert: true }
     );
   } else {
