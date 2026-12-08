@@ -63,6 +63,9 @@ export const executeCode = async (req, res) => {
     fail('Choose Python, JavaScript, Java, or C++.');
   }
 
+  const account = req.accountId ? await getAccount(req.accountId) : null;
+  const entitlements = account ? await buildEntitlementSummary(account) : null;
+
   const executionId = req.body.executionId || `exec-${randomUUID()}`;
   const controller = new AbortController();
   res.on('close', () => {
@@ -83,6 +86,10 @@ export const executeCode = async (req, res) => {
     if (controller.signal.aborted) return;
     throw error;
   }
+
+  const gatedTrace = entitlements && result.trace
+    ? sanitizeTraceForEntitlements(result.trace, entitlements)
+    : (result.trace || null);
 
   const execution = {
     executionId,
@@ -111,7 +118,16 @@ export const executeCode = async (req, res) => {
 
   res.set('Cache-Control', 'no-store').json({
     execution,
-    trace: result.trace || null,
+    trace: gatedTrace,
+    entitlementsApplied: entitlements
+      ? {
+          plan: entitlements.plan,
+          callStackUnlocked: Boolean(entitlements.features?.callStackVisualization),
+          memoryUnlocked: Boolean(entitlements.features?.memoryVisualization),
+          advancedAlgorithmUnlocked: Boolean(entitlements.features?.advancedAlgorithmVisualization),
+          maxTraceSteps: Number(entitlements.features?.maxTraceSteps || 150)
+        }
+      : null,
     debugger: {
       supported: Boolean(result.hasTrace),
       type: result.hasTrace ? 'Instrumented Container Tracing' : 'Standard Runtime Execution',
