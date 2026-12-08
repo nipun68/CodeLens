@@ -136,3 +136,141 @@ export function computeTaxBreakdown({
       };
     }
     const halfRate = rate / 2;
+    const cgstMinor = Math.floor(gstMinor / 2);
+    const sgstMinor = gstMinor - cgstMinor;
+    return {
+      documentType: 'invoice',
+      taxApplied: true,
+      taxMode,
+      regime: 'CGST_SGST',
+      ratePercent: rate,
+      cessPercent,
+      grossSubtotalMinor,
+      discountMinor: safeDiscount,
+      subtotalMinor: taxableMinor,
+      taxableMinor,
+      totalTaxMinor,
+      cgstRate: halfRate,
+      cgstMinor,
+      sgstRate: halfRate,
+      sgstMinor,
+      igstRate: 0,
+      igstMinor: 0,
+      cessMinor,
+      sacCode,
+      placeOfSupply,
+      totalMinor: grandTotalMinor,
+      taxNote: `Intrastate supply (CGST ${halfRate}% + SGST ${halfRate}%${cessPercent ? ` + Cess ${cessPercent}%` : ''}). Place of supply: ${placeOfSupply}. SAC ${sacCode || 'N/A'}.`
+    };
+  }
+
+  return {
+    documentType: 'invoice',
+    taxApplied: true,
+    taxMode,
+    regime: 'STANDARD_TAX',
+    ratePercent: rate,
+    cessPercent,
+    grossSubtotalMinor,
+    discountMinor: safeDiscount,
+    subtotalMinor: taxableMinor,
+    taxableMinor,
+    totalTaxMinor,
+    cgstRate: 0,
+    cgstMinor: 0,
+    sgstRate: 0,
+    sgstMinor: 0,
+    igstRate: 0,
+    igstMinor: 0,
+    cessMinor,
+    sacCode,
+    placeOfSupply,
+    totalMinor: grandTotalMinor,
+    taxNote: `Tax included at ${rate}%.`
+  };
+}
+
+async function generateNextInvoiceNumber(prefix) {
+  const ym = new Date().toISOString().slice(0, 7).replace('-', '');
+  const fullPrefix = `${prefix}-${ym}-`;
+  const count = await saasStore.countInvoicesForPrefix(fullPrefix);
+  return `${fullPrefix}${String(count + 1).padStart(4, '0')}`;
+}
+
+/**
+ * Generates an immutable invoice/receipt record after verified payment.
+ * Idempotent per (orderId, type): duplicate calls/webhooks return the existing invoice.
+ */
+export async function issueInvoiceForVerifiedPayment({
+  order,
+  transaction,
+  account,
+  periodStart,
+  periodEnd,
+  env = process.env
+}) {
+  const billingCfg = getBillingConfig(env);
+  const sellerCfg = billingCfg.invoice;
+  const discountMinor = Math.max(0, Number(order.discountMinor || order.billingDetails?.discountMinor || 0));
+  const taxBreakdown = computeTaxBreakdown({
+    totalMinor: order.amountMinor,
+    discountMinor,
+    sellerConfig: sellerCfg,
+    buyerDetails: order.billingDetails || {},
+    currency: order.currency
+  });
+
+  const docType = taxBreakdown.documentType; // 'invoice' or 'receipt'
+  const existing = await saasStore.getInvoiceByOrderAndType(order.orderId, docType);
+  if (existing) {
+    return { created: false, invoice: existing };
+  }
+
+  const prefix = docType === 'invoice' ? 'CL-INV' : 'CL-RCPT';
+  const invoiceNumber = await generateNextInvoiceNumber(prefix);
+  const razorpayOrderId = order.razorpayOrderId || order.providerSessionId || null;
+  const razorpayPaymentId = transaction?.razorpayPaymentId || transaction?.providerPaymentId || null;
+  const paymentMethod = transaction?.metadata?.paymentMethod || order.metadata?.paymentMethod || null;
+  const paymentReference = transaction?.providerReference || razorpayPaymentId || razorpayOrderId || order.orderId;
+
+  const invoicePayload = {
+    invoiceNumber,
+    accountId: account._id,
+    orderId: order.orderId,
+    transactionId: transaction?.transactionId || null,
+    type: docType,
+    parentInvoiceId: null,
+    sellerSnapshot: {
+      businessName: sellerCfg.businessName,
+      businessLegalName: sellerCfg.businessLegalName,
+      businessAddress: sellerCfg.businessAddress,
+      businessState: sellerCfg.businessState,
+      businessStateCode: sellerCfg.businessStateCode,
+      businessCountry: sellerCfg.businessCountry,
+      businessGstin: sellerCfg.businessGstin,
+      websiteUrl: sellerCfg.websiteUrl || '',
+      supportEmail: sellerCfg.supportEmail,
+      invoiceTerms: sellerCfg.invoiceTerms
+    },
+    buyerSnapshot: {
+      accountId: account._id,
+      name: order.billingDetails?.name || account.state?.profile?.name || 'CodeLens User',
+      email: account.email || order.billingDetails?.email || '',
+      address: order.billingDetails?.address || '',
+      state: order.billingDetails?.state || '',
+      stateCode: order.billingDetails?.stateCode || '',
+      country: order.billingDetails?.country || '',
+      gstin: order.billingDetails?.gstin || ''
+    },
+    planSnapshot: {
+      planId: order.planId,
+      name: order.planSnapshot?.name || 'CodeLens Pro',
+      interval: order.interval,
+      version: order.planSnapshot?.version || '2026.1'
+    },
+    lineItems: [
+      {
+        description: String(order.planSnapshot?.name || 'CodeLens Pro').toLowerCase().includes(String(order.interval || '').toLowerCase())
+          ? (order.planSnapshot?.name || 'CodeLens Pro')
+          : `${order.planSnapshot?.name || 'CodeLens Pro'} (${order.interval})`,
+        planName: (order.planSnapshot?.name || 'CodeLens Pro').replace(/\s*\([^)]*\)\s*$/, ''),
