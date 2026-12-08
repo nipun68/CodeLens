@@ -32,17 +32,51 @@ export const token = (res, id) => {
   );
 };
 
-export const publicAccount = (a, stripeInstance = null, demoBilling = true) => ({
-  ...a.state,
-  id: a._id,
-  email: a.email || null,
-  isGuest: !a.email,
-  emailVerified: a.emailVerified ?? false,
-  verifiedAt: a.verifiedAt || null,
-  oauthProviders: Object.keys(a.oauth || {}),
-  streak: streak(a.state.checkins),
-  billingMode: stripeInstance ? 'stripe' : demoBilling ? 'demo' : 'unavailable'
-});
+export const publicAccount = (a, stripeInstance = null, demoBilling = true) => {
+  const billingCfg = getBillingConfig();
+  const billingMode = billingCfg.razorpay.configured
+    ? 'razorpay'
+    : stripeInstance
+      ? 'stripe'
+      : demoBilling
+        ? 'demo'
+        : 'unavailable';
+
+  return {
+    ...a.state,
+    id: a._id,
+    email: a.email || null,
+    isGuest: !a.email,
+    emailVerified: a.emailVerified ?? false,
+    verifiedAt: a.verifiedAt || null,
+    oauthProviders: Object.keys(a.oauth || {}),
+    streak: streak(a.state.checkins),
+    billingMode,
+    razorpayMode: billingCfg.razorpay.configured ? billingCfg.razorpay.mode : null,
+    razorpayEnabled: billingCfg.razorpay.enabled,
+    razorpayConfigured: billingCfg.razorpay.configured
+  };
+};
+
+export const publicAccountWithEntitlements = async (a, stripeInstance = null, demoBilling = true) => {
+  const base = publicAccount(a, stripeInstance, demoBilling);
+  const entitlements = await buildEntitlementSummary(a);
+  return {
+    ...base,
+    subscription: {
+      ...base.subscription,
+      plan: entitlements.plan,
+      planId: entitlements.planId,
+      planName: entitlements.planName,
+      status: entitlements.status,
+      isActive: entitlements.isActive,
+      isExpired: entitlements.isExpired,
+      cancelAtPeriodEnd: entitlements.cancelAtPeriodEnd,
+      currentPeriodEnd: entitlements.currentPeriodEnd
+    },
+    entitlements
+  };
+};
 
 /**
  * Extracts session accountId from devpulse_session cookie or Authorization Bearer header
