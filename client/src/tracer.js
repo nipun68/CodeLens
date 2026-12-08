@@ -1626,7 +1626,38 @@ export function traceJavaScriptCode(code, options = {}) {
     return { ...trace, success: true, exitCode: 0, stdout: stdoutLogs.join('\n') || trace.output };
   }
 
-  // General custom JavaScript program execution: step through lines
+  // Check if user code ran custom functions/loops/objects that benefit from authentic AST instrumentation
+  const maxSteps = Math.max(50, Number(options?.maxSteps || 800));
+  try {
+    const astResult = traceWithJsAst(code, { maxSteps });
+    if (astResult && Array.isArray(astResult.steps) && astResult.steps.length > 0) {
+      return {
+        algorithm: 'JavaScript Runtime',
+        success: true,
+        exitCode: 0,
+        executionStage: 'completed',
+        compilationStatus: 'not_applicable',
+        executionStarted: true,
+        traceStatus: 'complete',
+        steps: astResult.steps,
+        totalSteps: astResult.steps.length,
+        truncated: Boolean(astResult.truncated),
+        lines: lines.length,
+        stdout: astResult.stdout || stdoutLogs.join('\n'),
+        output: astResult.stdout || stdoutLogs.join('\n') || '// Program completed with exit code 0',
+        stats: {
+          timeComplexity: 'Dynamic',
+          spaceComplexity: 'Managed Heap',
+          stability: 'N/A',
+          inPlace: false
+        }
+      };
+    }
+  } catch {
+    // Fall back safely to basic line trace if AST instrumentation encounters unsupported syntax constructs
+  }
+
+  // General custom JavaScript program execution fallback: step through lines
   const steps = [];
   let stepNum = 1;
   lines.forEach((lineText, idx) => {
