@@ -182,6 +182,29 @@ class CodeLensTraceEmitter {
         // Attach current variables snapshot
         sb.append(",\"variables\":").append(toJson(trackedVars));
 
+        // Attach logical JVM memory metadata (using System.identityHashCode, never fabricated physical addresses)
+        long rtUsedBytes = Math.max(0L, Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
+        sb.append(",\"memory\":{\"model\":\"jvm_logical_identity\",\"accuracy\":\"jvm_identity_hash\",\"currentBytes\":")
+          .append(rtUsedBytes)
+          .append(",\"heapObjects\":[");
+        int hIdx = 0;
+        for (java.util.Map.Entry<String, Object> entry : trackedVars.entrySet()) {
+            Object valObj = entry.getValue();
+            if (valObj != null && !(valObj instanceof Number) && !(valObj instanceof Boolean) && !(valObj instanceof Character)) {
+                if (hIdx++ > 0) sb.append(",");
+                sb.append("{\"id\":\"jvm_0x")
+                  .append(Integer.toHexString(System.identityHashCode(valObj)))
+                  .append("\",\"label\":\"")
+                  .append(escapeJson(entry.getKey()))
+                  .append("\",\"type\":\"")
+                  .append(escapeJson(valObj.getClass().getSimpleName()))
+                  .append("\",\"value\":")
+                  .append(toJson(valObj))
+                  .append("}");
+            }
+        }
+        sb.append("]}");
+
         sb.append("}");
         System.out.println(sb.toString());
         System.out.flush();
