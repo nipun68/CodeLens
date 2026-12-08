@@ -330,3 +330,154 @@ class CodeLensHeap:
 
 # Register 'codelens' in sys.modules so 'import codelens' and 'from codelens import ...' work natively
 sys.modules['codelens'] = sys.modules[__name__]
+
+# ==============================================================================
+# Lightweight Python sys.settrace Call Stack & Logical Memory Instrumentation
+# Activated ONLY in Trace mode by CodeLens server preparation.
+# ==============================================================================
+def _codelens_safe_repr(val, depth=0):
+    if depth > 2:
+        return repr(val)[:60]
+    if val is None or isinstance(val, (bool, int, float)):
+        return val
+    if isinstance(val, str):
+        return val[:120]
+    if isinstance(val, (list, tuple)):
+        return [_codelens_safe_repr(x, depth + 1) for x in list(val)[:20]]
+    if isinstance(val, dict):
+        out = {}
+        for idx, (k, v) in enumerate(val.items()):
+            if idx >= 15:
+                break
+            out[str(k)[:40]] = _codelens_safe_repr(v, depth + 1)
+        return out
+    return repr(val)[:80]
+
+def _codelens_collect_memory_and_stack(frame, line_offset, event_type, ret_val=None):
+    frames = []
+    heap_objects = {}
+    f = frame
+    while f is not None:
+        code_obj = f.f_code
+        if code_obj.co_filename == __file__ and (f.f_lineno > line_offset or code_obj.co_name == "<module>"):
+            fn_name = "main" if code_obj.co_name == "<module>" else code_obj.co_name
+            arg_count = code_obj.co_argcount
+            arg_names = list(code_obj.co_varnames[:arg_count])
+            args_map = {}
+            locals_map = {}
+            for k, v in list(f.f_locals.items()):
+                if k.startswith("_codelens") or callable(v) or getattr(type(v), "__module__", "") == "builtins" and isinstance(v, type):
+                    continue
+                if isinstance(v, (CodeLensQueue, CodeLensStack, CodeLensList, CodeLensMap, CodeLensTreeNode, CodeLensGraph, CodeLensLinkedList, CodeLensHeap)):
+                    continue
+                safe_v = _codelens_safe_repr(v)
+                if isinstance(v, (list, dict, set, tuple)):
+                    ref_id = f"py_0x{id(v):x}"
+                    heap_objects[ref_id] = {
+                        "id": ref_id,
+                        "type": type(v).__name__,
+                        "size": len(v),
+                        "value": safe_v
+                    }
+                    display_v = f"-> Heap[{ref_id}]"
+                else:
+                    display_v = safe_v
+                if k in arg_names:
+                    args_map[k] = safe_v
+                locals_map[k] = display_v
+            mapped_line = max(1, (f.f_lineno - line_offset) if f.f_lineno > line_offset else 1)
+            frames.append({
+                "name": fn_name,
+                "args": args_map,
+                "locals": locals_map,
+                "line": mapped_line,
+                "status": "returning" if (f is frame and event_type == "return") else ("active" if f is frame else "waiting"),
+                **({"returnValue": _codelens_safe_repr(ret_val)} if (f is frame and event_type == "return" and ret_val is not None) else {})
+            })
+        f = f.f_back
+    frames.reverse()
+    if frames:
+        frames[-1]["status"] = "returning" if event_type == "return" else "active"
+    try:
+        import tracemalloc
+        cur_bytes, peak_bytes = tracemalloc.get_traced_memory() if tracemalloc.is_tracing() else (0, 0)
+    except Exception:
+        cur_bytes, peak_bytes = 0, 0
+    return frames, {
+        "model": "python_logical_id_tracemalloc",
+        "accuracy": "logical_cpython_id",
+        "currentBytes": cur_bytes,
+        "peakBytes": peak_bytes,
+        "heapObjects": list(heap_objects.values())
+    }
+
+def _codelens_enable_auto_trace(line_offset=0, max_steps=180):
+    try:
+        import tracemalloc
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+    except Exception:
+        pass
+
+    state = {"count": 0, "done": False}
+
+    def _tracer(frame, event, arg):
+        if state["done"] or _emitter.step >= max_steps or state["count"] >= max_steps:
+            state["done"] = True
+            sys.settrace(None)
+            return None
+        if frame.f_code.co_filename != __file__:
+            return None
+        fn = frame.f_code.co_name
+        if fn.startswith("_codelens") or fn in ("emit", "__init__", "push", "pop", "append", "popleft"):
+            return None
+        if frame.f_lineno <= line_offset:
+            return _tracer if fn == "<module>" else None
+        if event not in ("call", "line", "return"):
+            return _tracer
+
+        user_line = max(1, frame.f_lineno - line_offset)
+        display_fn = "main" if fn == "<module>" else fn
+        if event == "return" and display_fn == "main":
+            return None
+
+        state["count"] += 1
+        frames, mem = _codelens_collect_memory_and_stack(frame, line_offset, event, arg if event == "return" else None)
+        call_labels = [
+            f"{fr['name']}({', '.join(f'{k}={json.dumps(v)}' for k, v in fr['args'].items())})" if fr['args'] else f"{fr['name']}()"
+            for fr in frames
+        ] or ["main()"]
+        top_locals = {}
+        if frames:
+            for k, v in frames[-1]["locals"].items():
+                if not (isinstance(v, str) and v.startswith("-> Heap[")):
+                    top_locals[k] = v
+                else:
+                    # Include resolved value from heap for Variables view
+                    ref_key = v[len("-> Heap["):-1]
+                    for ho in mem["heapObjects"]:
+                        if ho["id"] == ref_key:
+                            top_locals[k] = ho["value"]
+                            break
+
+        _emitter.step += 1
+        ev_payload = {
+            "step": _emitter.step,
+            "line": user_line,
+            "type": "method_enter" if event == "call" else ("method_exit" if event == "return" else "step"),
+            "fn": display_fn,
+            "op": event,
+            "val": _codelens_safe_repr(arg) if event == "return" else None,
+            "variables": top_locals,
+            "callStack": call_labels,
+            "stackFrames": frames,
+            "memory": mem,
+            "stackAccuracy": "runtime_settrace",
+            "desc": f"{'Entered' if event == 'call' else ('Returned from' if event == 'return' else 'Executed')} {display_fn} at line {user_line}"
+        }
+        sys.stdout.write("\n__CODELENS_EVENT__" + json.dumps(ev_payload) + "\n")
+        sys.stdout.flush()
+        return _tracer
+
+    sys.settrace(_tracer)
+
