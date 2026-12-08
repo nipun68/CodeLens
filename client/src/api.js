@@ -14,7 +14,13 @@ export async function api(path, options = {}) {
   try { data = await response.json(); } catch { throw new Error('Cannot reach the API. Make sure the backend is running.'); }
   if (!response.ok) {
     const message = typeof data.error === 'object' && data.error ? (data.error.message || JSON.stringify(data.error)) : (data.error || 'Something went wrong. Please try again.');
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    if (data && typeof data === 'object') {
+      err.code = data.code;
+      err.quota = data.quota;
+    }
+    throw err;
   }
   return data;
 }
