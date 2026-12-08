@@ -171,3 +171,176 @@ async function migrate() {
     if (!p.planId) continue;
     const { _id, ...rest } = p;
     await SubscriptionPlan.updateOne(
+      { planId: p.planId },
+      {
+        $set: rest,
+        $setOnInsert: { _id: _id || p.planId }
+      },
+      { upsert: true }
+    );
+    plansUpserted++;
+  }
+  console.log(`Upserted ${plansUpserted} subscription plans.`);
+
+  // 6. Subscription Orders
+  const orders = raw.subscriptionOrders ? Object.values(raw.subscriptionOrders).filter(Boolean) : [];
+  console.log(`\nMigrating ${orders.length} orders...`);
+  let ordersUpserted = 0;
+  for (const o of orders) {
+    if (!o.orderId) continue;
+    const { _id, ...rest } = o;
+    await SubscriptionOrder.updateOne(
+      { orderId: o.orderId },
+      {
+        $set: {
+          ...rest,
+          expiresAt: o.expiresAt ? new Date(o.expiresAt) : null,
+          paidAt: o.paidAt ? new Date(o.paidAt) : null
+        },
+        $setOnInsert: { _id: _id || o.orderId }
+      },
+      { upsert: true }
+    );
+    ordersUpserted++;
+  }
+  console.log(`Upserted ${ordersUpserted} orders.`);
+
+  // 7. Payment Transactions
+  const txs = raw.paymentTransactions ? Object.values(raw.paymentTransactions).filter(Boolean) : [];
+  console.log(`\nMigrating ${txs.length} transactions...`);
+  let txsUpserted = 0;
+  for (const t of txs) {
+    if (!t.transactionId) continue;
+    const { _id, ...rest } = t;
+    await PaymentTransaction.updateOne(
+      { transactionId: t.transactionId },
+      {
+        $set: rest,
+        $setOnInsert: { _id: _id || t.transactionId }
+      },
+      { upsert: true }
+    );
+    txsUpserted++;
+  }
+  console.log(`Upserted ${txsUpserted} transactions.`);
+
+  // 8. AI Usage
+  const aiUsages = raw.aiUsage ? Object.values(raw.aiUsage).filter(Boolean) : [];
+  console.log(`\nMigrating ${aiUsages.length} AI usage records...`);
+  let usagesUpserted = 0;
+  for (const u of aiUsages) {
+    if (!u.accountId || !u.assistantType || !u.periodKey) continue;
+    const { _id, ...rest } = u;
+    await AiUsage.updateOne(
+      { accountId: u.accountId, assistantType: u.assistantType, periodKey: u.periodKey },
+      {
+        $set: {
+          ...rest,
+          resetAt: u.resetAt ? new Date(u.resetAt) : null
+        },
+        $setOnInsert: { _id: _id || `${u.accountId}:${u.assistantType}:${u.periodKey}` }
+      },
+      { upsert: true }
+    );
+    usagesUpserted++;
+  }
+  console.log(`Upserted ${usagesUpserted} AI usage records.`);
+
+  // 9. AI Conversations
+  const convs = raw.aiConversations ? Object.values(raw.aiConversations).filter(Boolean) : [];
+  console.log(`\nMigrating ${convs.length} AI conversations...`);
+  let convsUpserted = 0;
+  for (const c of convs) {
+    if (!c.conversationId) continue;
+    const { _id, ...rest } = c;
+    await AiConversation.updateOne(
+      { conversationId: c.conversationId },
+      {
+        $set: rest,
+        $setOnInsert: { _id: _id || c.conversationId }
+      },
+      { upsert: true }
+    );
+    convsUpserted++;
+  }
+  console.log(`Upserted ${convsUpserted} AI conversations.`);
+
+  // 10. Invoices
+  const invoices = raw.invoiceRecords ? Object.values(raw.invoiceRecords).filter(Boolean) : [];
+  console.log(`\nMigrating ${invoices.length} invoices...`);
+  let invoicesUpserted = 0;
+  for (const inv of invoices) {
+    if (!inv.invoiceNumber) continue;
+    const { _id, ...rest } = inv;
+    await InvoiceRecord.updateOne(
+      { invoiceNumber: inv.invoiceNumber },
+      {
+        $set: {
+          ...rest,
+          billingPeriodStart: inv.billingPeriodStart ? new Date(inv.billingPeriodStart) : null,
+          billingPeriodEnd: inv.billingPeriodEnd ? new Date(inv.billingPeriodEnd) : null,
+          issuedAt: inv.issuedAt ? new Date(inv.issuedAt) : new Date()
+        },
+        $setOnInsert: { _id: _id || inv.invoiceNumber }
+      },
+      { upsert: true }
+    );
+    invoicesUpserted++;
+  }
+  console.log(`Upserted ${invoicesUpserted} invoices.`);
+
+  // 11. Learning Goals
+  const goals = raw.learningGoals ? Object.values(raw.learningGoals).filter(Boolean) : [];
+  console.log(`\nMigrating ${goals.length} learning goals...`);
+  let goalsUpserted = 0;
+  for (const g of goals) {
+    if (!g.accountId) continue;
+    const { _id, ...rest } = g;
+    await LearningGoal.updateOne(
+      { accountId: g.accountId },
+      {
+        $set: rest,
+        $setOnInsert: { _id: _id || g.accountId }
+      },
+      { upsert: true }
+    );
+    goalsUpserted++;
+  }
+  console.log(`Upserted ${goalsUpserted} learning goals.`);
+
+  // VERIFY TARGET USER
+  console.log('\n======================================================');
+  console.log('VERIFYING TARGET USER: kalrakrishna228@gmail.com');
+  console.log('======================================================');
+  const targetUser = await Account.findOne({ email: 'kalrakrishna228@gmail.com' }).lean();
+  if (targetUser) {
+    console.log('>>> SUCCESS: USER FOUND IN MONGODB ATLAS (codelens database) <<<');
+    console.log('Account ID:     ', targetUser._id);
+    console.log('Email:          ', targetUser.email);
+    console.log('Name:           ', targetUser.state?.profile?.name);
+    console.log('Handle:         ', targetUser.state?.profile?.handle);
+    console.log('Email Verified: ', targetUser.emailVerified);
+    console.log('Verified At:    ', targetUser.verifiedAt);
+    console.log('Topics:         ', targetUser.state?.topics?.map(t => t.name).join(', '));
+    console.log('Snippets count: ', targetUser.state?.snippets?.length);
+    console.log('Subscription:   ', JSON.stringify(targetUser.state?.subscription));
+  } else {
+    console.error('ERROR: Target user kalrakrishna228@gmail.com was not found in MongoDB!');
+  }
+
+  // Summary counts in DB
+  console.log('\n--- CURRENT MONGODB ATLAS DOCUMENT COUNTS ---');
+  const collections = await mongoose.connection.db.listCollections().toArray();
+  for (const col of collections) {
+    const count = await mongoose.connection.db.collection(col.name).countDocuments();
+    console.log(`Collection "${col.name}": ${count} documents`);
+  }
+
+  await mongoose.disconnect();
+  console.log('\nMigration complete! Disconnected from MongoDB.');
+}
+
+migrate().catch(err => {
+  console.error('Migration failed:', err);
+  process.exit(1);
+});
