@@ -104,7 +104,7 @@ app.use('/api', corsSecurityMiddleware);
 app.use(extractSession);
 
 // Mount Master API Router (Health, Auth, Workspace, Snippets, Execution, Analyze, Billing)
-app.use('/api', createApiRouter({ stripe, demoBilling, appUrl }));
+app.use('/api', createApiRouter({ stripe, demoBilling, appUrl, apiBaseUrl }));
 
 // Catch-all structured JSON 404 handler for unrecognized /api routes
 app.use('/api', apiNotFoundHandler);
@@ -119,18 +119,29 @@ app.get('/{*path}', (req, res) => res.sendFile(path.join(distPath, 'index.html')
 // Centralized error handling middleware
 app.use(centralizedErrorHandler);
 
-// Database connection & Store initialization
-const storageMode = await connectStore();
-setStorageMode(storageMode);
-
-// Server startup
+// Server startup — bind port immediately while storeReady completes
 const port = Number(process.env.PORT) || 3001;
 const server = app.listen(port);
 
-server.on('listening', () => {
-  console.log(`DevPulse API: http://localhost:${server.address().port} | ${storageMode} | Billing: ${stripe ? 'Stripe' : demoBilling ? 'demo (no payments)' : 'unavailable'}`);
-  if (!process.env.JWT_SECRET) {
-    console.warn('Development session secret is temporary. Set JWT_SECRET in .env to keep sessions across server restarts.');
+server.on('listening', async () => {
+  try {
+    await storeReady;
+    const billingLabel = billingConfig.razorpay.configured
+      ? `Razorpay (${billingConfig.razorpay.mode})`
+      : stripe
+        ? 'Stripe'
+        : demoBilling
+          ? 'demo (no payments)'
+          : 'unavailable';
+    const monitoringStatus = getTelemetryStatus();
+    const monitoringLabel = monitoringStatus.active ? `AppInsights (${monitoringStatus.cloudRole})` : `AppInsights (${monitoringStatus.reason})`;
+    console.log(`DevPulse API: http://localhost:${server.address().port} | ${storageMode} | Billing: ${billingLabel} | Monitoring: ${monitoringLabel}`);
+    if (!process.env.JWT_SECRET) {
+      console.warn('Development session secret is temporary. Set JWT_SECRET in .env to keep sessions across server restarts.');
+    }
+  } catch (err) {
+    console.error('Database initialization failed:', err.message);
+    server.close(() => process.exit(1));
   }
 });
 
@@ -148,6 +159,9 @@ const gracefulShutdown = async (signal) => {
   console.log(`[Shutdown] Received ${signal}. Closing HTTP server gracefully...`);
   server.close(async () => {
     console.log('[Shutdown] HTTP server closed.');
+    try {
+      telemetryService.client?.flush?.();
+    } catch {}
     if (isMongoConnected()) {
       try {
         const mongoose = (await import('mongoose')).default;
