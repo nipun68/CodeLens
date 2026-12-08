@@ -2,8 +2,9 @@ import jwt from 'jsonwebtoken';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { getAccount, createAccount, mutateAccount } from '../models/index.js';
-import { secret, fail, text, token, publicAccount } from '../middleware/authMiddleware.js';
+import { secret, fail, text, token, publicAccount, publicAccountWithEntitlements } from '../middleware/authMiddleware.js';
 import { saveAvatar, getAvatarFilePath, deleteAvatarFile } from '../services/uploadService.js';
+import { getSubscriptionStatus } from '../services/entitlementService.js';
 
 export const getSession = async (req, res, stripe = null, demoBilling = true) => {
   let account;
@@ -29,7 +30,7 @@ export const getSession = async (req, res, stripe = null, demoBilling = true) =>
     token(res, account._id);
   }
 
-  res.set('Cache-Control', 'no-store').json(publicAccount(account, stripe, demoBilling));
+  res.set('Cache-Control', 'no-store').json(await publicAccountWithEntitlements(account, stripe, demoBilling));
 };
 
 export const updateProfile = async (req, res, stripe = null, demoBilling = true) => {
@@ -150,9 +151,13 @@ export const createTopic = async (req, res, stripe = null, demoBilling = true) =
   if (!Array.isArray(req.body.lessons) || !req.body.lessons.length || req.body.lessons.length > 12) fail('Add 1–12 lessons.');
   const lessons = req.body.lessons.map(l => text(l, 'Lesson', 100));
 
+  const currentAccount = await getAccount(req.accountId);
+  if (!currentAccount) fail('Please sign in again.', 401);
+  const sub = await getSubscriptionStatus(currentAccount);
+
   const { account } = await mutateAccount(req.accountId, a => {
-    if (a.state.subscription.plan !== 'pro') fail('Custom learning paths are part of Pro.', 403);
-    if (a.state.topics.length >= 30) fail('You can have up to 30 learning paths.');
+    if (!sub.planConfig.entitlements.customTopics) fail('Custom learning paths are part of Pro.', 403);
+    if (a.state.topics.length >= sub.planConfig.entitlements.maxCustomTopics) fail(`You can have up to ${sub.planConfig.entitlements.maxCustomTopics} learning paths.`);
     a.state.topics.push({
       id: randomUUID(),
       name,
@@ -162,7 +167,7 @@ export const createTopic = async (req, res, stripe = null, demoBilling = true) =
     });
   });
 
-  res.status(201).json(publicAccount(account, stripe, demoBilling));
+  res.status(201).json(await publicAccountWithEntitlements(account, stripe, demoBilling));
 };
 
 export const completeLesson = async (req, res, stripe = null, demoBilling = true) => {
