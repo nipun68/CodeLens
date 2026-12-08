@@ -296,13 +296,24 @@ export const getOrderStatus = async (req, res, next) => {
   }
 };
 
-  if (!stripe) {
-    fail('Payments are not configured. Add your Stripe keys to enable subscriptions.', 503);
+export const cancelOrder = async (req, res, next) => {
+  try {
+    const result = await cancelRazorpayOrder({
+      orderId: req.params.orderId,
+      accountId: req.accountId
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
   }
+};
 
-  const price = interval === 'monthly' ? process.env.STRIPE_PRO_MONTHLY_PRICE_ID : process.env.STRIPE_PRO_YEARLY_PRICE_ID;
-  if (!price || !process.env.STRIPE_WEBHOOK_SECRET) {
-    fail('Stripe prices and webhook secret must be configured.', 503);
+export const getCurrentSubscription = async (req, res, next) => {
+  try {
+    const result = await getAuthoritativeSubscription(req.accountId);
+    res.json(result);
+  } catch (err) {
+    next(err);
   }
 
   const { account, result: url } = await mutateAccount(req.accountId, async a => {
