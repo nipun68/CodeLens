@@ -1,14 +1,21 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Play, Pause, SkipBack, SkipForward, ChevronLeft, ChevronRight, ChevronDown,
   RotateCcw, Save, Search, Sun, Moon, HelpCircle, History,
   Star, FileJson, CheckCircle2, Code2, Layers, Cpu, Check,
   ArrowLeft, Terminal, Activity, Sparkles, BookOpen, FastForward,
-  AlertCircle, Clock, Copy, Circle, Zap, Minimize2, Maximize2
+  AlertCircle, Clock, Copy, Circle, Zap, Minimize2, Maximize2, Lock
 } from 'lucide-react';
 import { traceBubbleSort, traceBinarySearch, traceJavaScriptCode, runJavaScriptCode, getLineComplexity } from '../tracer.js';
 import { analyzeComplexity } from '../complexityAnalyzer.js';
 import { reconstructStateAtStep, createEmptyTrace, normalizeTreeModel, normalizeGraphModel, normalizeLinkedListModel, normalizeHeapModel } from '../reconstruction.js';
+import { analyzeAlgorithmExecution } from '../algorithmIntelligence.js';
+import {
+  AlgorithmIntelligenceView,
+  CallStackVisualizerView,
+  MemoryVisualizerView,
+  WorkspaceAiPanel
+} from '../components/WorkspacePremiumPanels.jsx';
 import { BUILTIN_TEMPLATES } from '../templates.js';
 import { Brand } from '../components.jsx';
 import { api } from '../api.js';
@@ -102,6 +109,7 @@ export const getSavedCode = (lang) => {
 
 export default function StudioWorkspace({
   onBack,
+  onUpgrade,
   theme,
   setTheme,
   notify,
