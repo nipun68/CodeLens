@@ -270,139 +270,176 @@ export default function Algorithms({ account, navigate }) {
                 <button className="ds-btn ds-btn-outline" onClick={handleStackPop}>Pop</button>
                 <button className="ds-btn ds-btn-danger" onClick={() => setStackItems([])}>Clear</button>
               </div>
-            )}
-          </div>
-
-          <div className="ds-log-bar">
-            <span className="ds-log-icon">{stackLog.icon}</span>
-            <span className="ds-log-text">{stackLog.text}</span>
-          </div>
-        </div>
-
-        {/* Card 3: Queue */}
-        <div className="ds-card">
-          <div className="ds-card-top">
-            <div className="ds-card-title">
-              <span className="ds-card-emoji">🚶</span>
-              <h3>Queue</h3>
-            </div>
-            <span className="ds-badge ds-badge-mint">FIFO</span>
-          </div>
-
-          <div className="ds-controls">
-            <input 
-              type="text" 
-              placeholder="Value to enqueue" 
-              className="ds-input"
-              value={queueInput}
-              onChange={e => setQueueInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleQueueEnqueue(); }}
-            />
-            <button className="ds-btn ds-btn-primary" onClick={handleQueueEnqueue}>
-              Enqueue
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleQueueDequeue}>
-              Dequeue
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleQueueFront}>
-              Front
-            </button>
-            <button className="ds-btn ds-btn-danger" onClick={handleQueueClear}>
-              Clear
-            </button>
-          </div>
-
-          <div className="ds-stage ds-stage-queue">
-            {queueItems.length === 0 ? (
-              <span className="ds-empty-msg">Queue is empty. Enqueue a value above.</span>
-            ) : (
-              <div className="ds-queue-row">
-                {queueItems.map((val, idx) => {
-                  const isFront = idx === 0;
-                  const isRear = idx === queueItems.length - 1;
-                  return (
-                    <div key={idx} className={`ds-queue-cell ${queueHighlight === idx ? 'cell-highlight' : ''}`}>
-                      {isFront && <span className="ds-pill-front">FRONT</span>}
-                      {isRear && !isFront && <span className="ds-pill-rear">REAR</span>}
-                      {isFront && isRear && <span className="ds-pill-rear ds-pill-rear-dual">REAR</span>}
-                      <div className={`ds-cell-box ${isFront ? 'box-front' : isRear ? 'box-rear' : ''}`}>{val}</div>
-                      <span className="ds-cell-idx">[{idx}]</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="ds-log-bar">
-            <span className="ds-log-icon">{queueLog.icon}</span>
-            <span className="ds-log-text">{queueLog.text}</span>
-          </div>
-        </div>
-
-        {/* Card 4: Linked List */}
-        <div className="ds-card">
-          <div className="ds-card-top">
-            <div className="ds-card-title">
-              <span className="ds-card-emoji">🔗</span>
-              <h3>Linked List</h3>
-            </div>
-            <span className="ds-badge ds-badge-mint">SINGLY</span>
-          </div>
-
-          <div className="ds-controls">
-            <input 
-              type="text" 
-              placeholder="Value" 
-              className="ds-input"
-              value={listInput}
-              onChange={e => setListInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleListAppend(); }}
-            />
-            <button className="ds-btn ds-btn-primary" onClick={handleListAppend}>
-              Append
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleListPrepend}>
-              Prepend
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleListDeleteHead}>
-              Delete Head
-            </button>
-            <button className="ds-btn ds-btn-danger" onClick={handleListClear}>
-              Clear
-            </button>
-          </div>
-
-          <div className="ds-stage ds-stage-list">
-            {listItems.length === 0 ? (
-              <span className="ds-empty-msg">List is empty (NULL). Append a node above.</span>
-            ) : (
-              <div className="ds-list-row">
-                {listItems.map((val, idx) => {
-                  const isHead = idx === 0;
-                  return (
-                    <React.Fragment key={idx}>
-                      <div className={`ds-node-wrapper ${listHighlight === idx ? 'cell-highlight' : ''}`}>
-                        {isHead && <span className="ds-pill-head">HEAD</span>}
-                        <div className="ds-node-capsule">
-                          <span className="ds-node-val">{val}</span>
-                          <span className="ds-node-sep">|</span>
-                          <span className="ds-node-ptr">next</span>
-                          <span className="ds-node-arrow">➔</span>
+              <div className="ds-stage ds-stage-stack">
+                {stackItems.length === 0 ? <span className="ds-empty-msg">Stack is empty.</span> : (
+                  <div className="ds-stack-col">
+                    {[...stackItems].reverse().map((val, revIdx) => {
+                      const actualIdx = stackItems.length - 1 - revIdx;
+                      return (
+                        <div key={actualIdx} className={`ds-stack-cell ${stackHighlight === actualIdx ? 'cell-highlight' : ''}`}>
+                          {revIdx === 0 && <span className="ds-pill-top">TOP</span>}
+                          <div className={`ds-cell-box ${revIdx === 0 ? 'box-top' : ''}`}>{val}</div>
+                          <span className="ds-cell-idx">[{actualIdx}]</span>
                         </div>
-                      </div>
-                    </React.Fragment>
-                  );
-                })}
-                <div className="ds-node-null">NULL</div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+              <div className="ds-log-bar"><span className="ds-log-icon">{stackLog.icon}</span><span className="ds-log-text">{stackLog.text}</span></div>
+            </>
+          )}
+        </div>
 
-          <div className="ds-log-bar">
-            <span className="ds-log-icon">{listLog.icon}</span>
-            <span className="ds-log-text">{listLog.text}</span>
+        {/* Card 3: Queue (Pro) */}
+        <div className="ds-card">
+          <div className="ds-card-top">
+            <div className="ds-card-title"><span className="ds-card-emoji">🚶</span><h3>Queue</h3></div>
+            <span className="ds-badge ds-badge-mint">FIFO · PRO</span>
           </div>
+          {!isAllowed('queue') ? <ProVisualizerGate title="Queue" onUpgrade={goUpgrade} /> : (
+            <>
+              <div className="ds-controls">
+                <input type="text" placeholder="Value" className="ds-input" value={queueInput} onChange={e => setQueueInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleQueueEnqueue()} />
+                <button className="ds-btn ds-btn-primary" onClick={handleQueueEnqueue}>Enqueue</button>
+                <button className="ds-btn ds-btn-outline" onClick={handleQueueDequeue}>Dequeue</button>
+                <button className="ds-btn ds-btn-danger" onClick={() => setQueueItems([])}>Clear</button>
+              </div>
+              <div className="ds-stage ds-stage-queue">
+                {queueItems.length === 0 ? <span className="ds-empty-msg">Queue is empty.</span> : (
+                  <div className="ds-queue-row">
+                    {queueItems.map((val, idx) => (
+                      <div key={idx} className={`ds-queue-cell ${queueHighlight === idx ? 'cell-highlight' : ''}`}>
+                        {idx === 0 && <span className="ds-pill-front">FRONT</span>}
+                        {idx === queueItems.length - 1 && idx !== 0 && <span className="ds-pill-rear">REAR</span>}
+                        <div className="ds-cell-box">{val}</div>
+                        <span className="ds-cell-idx">[{idx}]</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="ds-log-bar"><span className="ds-log-icon">{queueLog.icon}</span><span className="ds-log-text">{queueLog.text}</span></div>
+            </>
+          )}
+        </div>
+
+        {/* Card 4: Linked List (Pro) */}
+        <div className="ds-card">
+          <div className="ds-card-top">
+            <div className="ds-card-title"><span className="ds-card-emoji">🔗</span><h3>Linked List</h3></div>
+            <span className="ds-badge ds-badge-mint">SINGLY · PRO</span>
+          </div>
+          {!isAllowed('linked_list') ? <ProVisualizerGate title="Linked List" onUpgrade={goUpgrade} /> : (
+            <>
+              <div className="ds-controls">
+                <input type="text" placeholder="Value" className="ds-input" value={listInput} onChange={e => setListInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleListAppend()} />
+                <button className="ds-btn ds-btn-primary" onClick={handleListAppend}>Append</button>
+                <button className="ds-btn ds-btn-outline" onClick={handleListPrepend}>Prepend</button>
+                <button className="ds-btn ds-btn-danger" onClick={() => setListItems([])}>Clear</button>
+              </div>
+              <div className="ds-stage ds-stage-list">
+                {listItems.length === 0 ? <span className="ds-empty-msg">NULL</span> : (
+                  <div className="ds-list-row">
+                    {listItems.map((val, idx) => (
+                      <div key={idx} className={`ds-node-wrapper ${listHighlight === idx ? 'cell-highlight' : ''}`}>
+                        {idx === 0 && <span className="ds-pill-head">HEAD</span>}
+                        <div className="ds-node-capsule"><span className="ds-node-val">{val}</span><span className="ds-node-ptr">next ➔</span></div>
+                      </div>
+                    ))}
+                    <div className="ds-node-null">NULL</div>
+                  </div>
+                )}
+              </div>
+              <div className="ds-log-bar"><span className="ds-log-icon">{listLog.icon}</span><span className="ds-log-text">{listLog.text}</span></div>
+            </>
+          )}
+        </div>
+
+        {/* Card 5: Min-Heap (Pro) */}
+        <div className="ds-card">
+          <div className="ds-card-top">
+            <div className="ds-card-title"><span className="ds-card-emoji">⛰️</span><h3>Min-Heap</h3></div>
+            <span className="ds-badge ds-badge-mint">PRIORITY · PRO</span>
+          </div>
+          {!isAllowed('heap') ? <ProVisualizerGate title="Min-Heap" onUpgrade={goUpgrade} /> : (
+            <>
+              <div className="ds-controls">
+                <input type="number" placeholder="Number" className="ds-input" value={heapInput} onChange={e => setHeapInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleHeapInsert()} />
+                <button className="ds-btn ds-btn-primary" onClick={handleHeapInsert}>Insert</button>
+                <button className="ds-btn ds-btn-outline" onClick={handleHeapPop}>Extract Min</button>
+              </div>
+              <div className="ds-stage ds-stage-array">
+                <div className="ds-array-row">
+                  {heapItems.map((val, idx) => (
+                    <div key={idx} className="ds-array-cell">
+                      <div className={`ds-cell-box ${idx === 0 ? 'box-top' : ''}`}>{val}</div>
+                      <span className="ds-cell-idx">{idx === 0 ? 'MIN' : `[${idx}]`}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="ds-log-bar"><span className="ds-log-icon">{heapLog.icon}</span><span className="ds-log-text">{heapLog.text}</span></div>
+            </>
+          )}
+        </div>
+
+        {/* Card 6: Binary Search Tree (Pro) */}
+        <div className="ds-card">
+          <div className="ds-card-top">
+            <div className="ds-card-title"><span className="ds-card-emoji">🌳</span><h3>Binary Tree</h3></div>
+            <span className="ds-badge ds-badge-mint">BST · PRO</span>
+          </div>
+          {!isAllowed('tree') ? <ProVisualizerGate title="Binary Tree" onUpgrade={goUpgrade} /> : (
+            <>
+              <div className="ds-controls">
+                <input type="number" placeholder="Node value" className="ds-input" value={treeInput} onChange={e => setTreeInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleTreeInsert()} />
+                <button className="ds-btn ds-btn-primary" onClick={handleTreeInsert}>Insert</button>
+                <button className="ds-btn ds-btn-danger" onClick={() => setTreeNodes([])}>Clear</button>
+              </div>
+              <div className="ds-stage ds-stage-array">
+                <div className="ds-array-row">
+                  {treeNodes.map((val, idx) => (
+                    <div key={idx} className="ds-array-cell">
+                      <div className="ds-cell-box">{val}</div>
+                      <span className="ds-cell-idx">in-order</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="ds-log-bar"><span className="ds-log-icon">{treeLog.icon}</span><span className="ds-log-text">{treeLog.text}</span></div>
+            </>
+          )}
+        </div>
+
+        {/* Card 7: Graph (Pro) */}
+        <div className="ds-card">
+          <div className="ds-card-top">
+            <div className="ds-card-title"><span className="ds-card-emoji">🕸️</span><h3>Graph</h3></div>
+            <span className="ds-badge ds-badge-mint">ADJACENCY · PRO</span>
+          </div>
+          {!isAllowed('graph') ? <ProVisualizerGate title="Graph" onUpgrade={goUpgrade} /> : (
+            <>
+              <div className="ds-controls">
+                <input type="text" placeholder="From (A)" className="ds-input ds-input-sm" value={graphFrom} onChange={e => setGraphFrom(e.target.value)} maxLength={4} />
+                <input type="text" placeholder="To (E)" className="ds-input ds-input-sm" value={graphTo} onChange={e => setGraphTo(e.target.value)} maxLength={4} />
+                <button className="ds-btn ds-btn-primary" onClick={handleGraphAddEdge}>Add Edge</button>
+                <button className="ds-btn ds-btn-danger" onClick={() => setGraphEdges([])}>Clear</button>
+              </div>
+              <div className="ds-stage ds-stage-graph">
+                {Object.keys(adjacency).length === 0 ? <span className="ds-empty-msg">No edges yet.</span> : (
+                  <div className="ds-graph-adj">
+                    {Object.entries(adjacency).map(([node, neighbors]) => (
+                      <div key={node} className="ds-adj-row">
+                        <strong>{node}</strong> <span>→</span> <span>{neighbors.join(', ')}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="ds-log-bar"><span className="ds-log-icon">{graphLog.icon}</span><span className="ds-log-text">{graphLog.text}</span></div>
+            </>
+          )}
         </div>
       </div>
     </div>
