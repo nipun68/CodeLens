@@ -170,3 +170,176 @@ export const postXyzChat = async (req, res, next) => {
       signal: controller.signal
     });
     res.json(result);
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    if (err.code === 'AI_QUOTA_EXHAUSTED' && err.quota) {
+      return res.status(429).json({ error: err.message, code: err.code, quota: err.quota });
+    }
+    next(err);
+  }
+};
+
+export const listXyzConversations = async (req, res, next) => {
+  try {
+    const conversations = await getUserConversations(req.accountId, 'xyz');
+    const account = await getAccount(req.accountId);
+    const quota = account ? await getAiQuotaStatus(account, 'xyz') : null;
+    res.json({ conversations, quota });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteXyzConversation = async (req, res, next) => {
+  try {
+    const result = await removeUserConversation(req.params.id, req.accountId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const postMentorChat = async (req, res, next) => {
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) return res.status(401).json({ error: 'Session required.' });
+    const result = await chatWithMentor({
+      account,
+      conversationId: req.body.conversationId || null,
+      message: req.body.message,
+      mode: req.body.mode || 'general',
+      code: req.body.code || '',
+      language: req.body.language || 'javascript',
+      executionContext: req.body.executionContext || null,
+      clientRequestId: req.get('idempotency-key') || req.body.clientRequestId || null,
+      signal: controller.signal
+    });
+    res.json(result);
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    if (err.code === 'AI_QUOTA_EXHAUSTED' && err.quota) {
+      return res.status(429).json({ error: err.message, code: err.code, quota: err.quota });
+    }
+    next(err);
+  }
+};
+
+export const postWorkspaceAiAssist = async (req, res, next) => {
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) return res.status(401).json({ error: 'Session required.' });
+    const result = await runWorkspaceAiAssist({
+      account,
+      action: req.body?.action || 'explain',
+      code: req.body?.code || '',
+      selectedCode: req.body?.selectedCode || '',
+      language: req.body?.language || 'javascript',
+      executionContext: req.body?.executionContext || null,
+      clientRequestId: req.get('idempotency-key') || req.body?.clientRequestId || null,
+      signal: controller.signal
+    });
+    res.json(result);
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    if (err.code === 'FEATURE_LOCKED') {
+      return res.status(403).json({
+        error: err.message,
+        code: err.code,
+        feature: err.feature,
+        currentPlan: err.currentPlan,
+        subscriptionStatus: err.subscriptionStatus,
+        requiredPlan: err.requiredPlan,
+        upgradeUrl: err.upgradeUrl || '/#subscription'
+      });
+    }
+    if (err.code === 'AI_QUOTA_EXHAUSTED' && err.quota) {
+      return res.status(429).json({ error: err.message, code: err.code, quota: err.quota });
+    }
+    next(err);
+  }
+};
+
+export const listMentorConversations = async (req, res, next) => {
+  try {
+    const conversations = await getUserConversations(req.accountId, 'mentor');
+    const account = await getAccount(req.accountId);
+    const quota = account ? await getAiQuotaStatus(account, 'mentor') : null;
+    res.json({ conversations, quota });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getMentorConversation = async (req, res, next) => {
+  try {
+    const conversation = await getUserConversation(req.params.id, req.accountId);
+    res.json({ conversation });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteMentorConversation = async (req, res, next) => {
+  try {
+    const result = await removeUserConversation(req.params.id, req.accountId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getCareerGoal = async (req, res, next) => {
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) return res.status(401).json({ error: 'Session required.' });
+    const goal = await getOrInitCareerGoal(account);
+    res.json({ goal });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const putCareerGoal = async (req, res, next) => {
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) return res.status(401).json({ error: 'Session required.' });
+    const goal = await updateCareerGoalSelection(account, {
+      targetRole: req.body.targetRole,
+      customRoleTitle: req.body.customRoleTitle,
+      experienceLevel: req.body.experienceLevel
+    });
+    res.json({ goal });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const postCareerAssessment = async (req, res, next) => {
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) return res.status(401).json({ error: 'Session required.' });
+    const goal = await submitSkillAssessment(account, { scores: req.body.scores });
+    res.json({ goal });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const postCareerToggle = async (req, res, next) => {
+  try {
+    const account = await getAccount(req.accountId);
+    if (!account) return res.status(401).json({ error: 'Session required.' });
+    const goal = await toggleCareerObjective(account, req.params.id, req.body.kind || 'weekly');
+    res.json({ goal });
+  } catch (err) {
+    next(err);
+  }
+};
