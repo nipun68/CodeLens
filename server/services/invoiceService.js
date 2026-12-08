@@ -274,3 +274,141 @@ export async function issueInvoiceForVerifiedPayment({
           ? (order.planSnapshot?.name || 'CodeLens Pro')
           : `${order.planSnapshot?.name || 'CodeLens Pro'} (${order.interval})`,
         planName: (order.planSnapshot?.name || 'CodeLens Pro').replace(/\s*\([^)]*\)\s*$/, ''),
+        sacCode: sellerCfg.isGstTaxInvoiceEligible ? sellerCfg.taxSacCode : '',
+        quantity: 1,
+        unitPriceMinor: taxBreakdown.grossSubtotalMinor ?? taxBreakdown.subtotalMinor,
+        amountMinor: taxBreakdown.grossSubtotalMinor ?? taxBreakdown.subtotalMinor
+      }
+    ],
+    subtotalMinor: taxBreakdown.grossSubtotalMinor ?? taxBreakdown.subtotalMinor,
+    discountMinor: taxBreakdown.discountMinor || 0,
+    taxableMinor: taxBreakdown.taxableMinor ?? taxBreakdown.subtotalMinor,
+    taxBreakdown,
+    totalMinor: taxBreakdown.totalMinor ?? order.amountMinor,
+    currency: order.currency,
+    status: 'PAID',
+    paymentGateway: order.provider || 'razorpay',
+    razorpayOrderId,
+    razorpayPaymentId,
+    paymentMethod,
+    paymentReference,
+    billingPeriodStart: periodStart,
+    billingPeriodEnd: periodEnd,
+    pdfFileName: `${invoiceNumber}.pdf`,
+    emailDeliveryStatus: 'queued',
+    emailSentAt: null,
+    lastEmailError: null,
+    issuedAt: new Date()
+  };
+
+  const savedPdf = await saveInvoicePdfFile(invoicePayload, sellerCfg.storageDir);
+  invoicePayload.pdfFileName = savedPdf.fileName;
+
+  const result = await saasStore.createInvoiceRecord(invoicePayload);
+  return { ...result, pdfBuffer: savedPdf.buffer };
+}
+
+/**
+ * Issues an immutable Credit Note on verified refund without altering the original invoice's snapshot.
+ */
+export async function issueCreditNoteForRefund({ order, transaction, account, reason = 'Subscription refund', env = process.env }) {
+  const existingCn = await saasStore.getInvoiceByOrderAndType(order.orderId, 'credit_note');
+  if (existingCn) return { created: false, invoice: existingCn };
+
+  const billingCfg = getBillingConfig(env);
+  const original =
+    (await saasStore.getInvoiceByOrderAndType(order.orderId, 'invoice')) ||
+    (await saasStore.getInvoiceByOrderAndType(order.orderId, 'receipt'));
+
+  const invoiceNumber = await generateNextInvoiceNumber('CL-CN');
+  const cnPayload = {
+    invoiceNumber,
+    accountId: account._id,
+    orderId: order.orderId,
+    transactionId: transaction?.transactionId || null,
+    type: 'credit_note',
+    parentInvoiceId: original?.invoiceNumber || null,
+    sellerSnapshot: original?.sellerSnapshot || {
+      businessName: billingCfg.invoice.businessName,
+      businessLegalName: billingCfg.invoice.businessLegalName,
+      businessAddress: billingCfg.invoice.businessAddress,
+      businessGstin: billingCfg.invoice.businessGstin,
+      websiteUrl: billingCfg.invoice.websiteUrl || '',
+      supportEmail: billingCfg.invoice.supportEmail,
+      invoiceTerms: reason
+    },
+    buyerSnapshot: original?.buyerSnapshot || {
+      accountId: account._id,
+      name: account.state?.profile?.name || 'CodeLens User',
+      email: account.email || ''
+    },
+    planSnapshot: original?.planSnapshot || {
+      planId: order.planId,
+      name: 'CodeLens Pro',
+      interval: order.interval
+    },
+    lineItems: [
+      {
+        description: `Refund / Credit Note: ${reason}`,
+        planName: original?.planSnapshot?.name || 'CodeLens Pro',
+        quantity: 1,
+        unitPriceMinor: -(original?.taxableMinor ?? original?.subtotalMinor ?? order.amountMinor),
+        amountMinor: -(original?.taxableMinor ?? original?.subtotalMinor ?? order.amountMinor)
+      }
+    ],
+    subtotalMinor: -(original?.taxableMinor ?? original?.subtotalMinor ?? order.amountMinor),
+    discountMinor: 0,
+    taxableMinor: -(original?.taxableMinor ?? original?.subtotalMinor ?? order.amountMinor),
+    taxBreakdown: original?.taxBreakdown || { taxApplied: false, regime: 'NONE', totalTaxMinor: 0 },
+    totalMinor: -order.amountMinor,
+    currency: order.currency,
+    status: 'CREDIT_NOTE_ISSUED',
+    paymentGateway: original?.paymentGateway || order.provider || 'razorpay',
+    razorpayOrderId: original?.razorpayOrderId || order.razorpayOrderId || order.providerSessionId || null,
+    razorpayPaymentId: original?.razorpayPaymentId || transaction?.razorpayPaymentId || transaction?.providerPaymentId || null,
+    paymentMethod: original?.paymentMethod || transaction?.metadata?.paymentMethod || null,
+    paymentReference: transaction?.providerReference || original?.paymentReference || order.orderId,
+    billingPeriodStart: original?.billingPeriodStart || null,
+    billingPeriodEnd: original?.billingPeriodEnd || null,
+    pdfFileName: `${invoiceNumber}.pdf`,
+    emailDeliveryStatus: 'queued',
+    issuedAt: new Date()
+  };
+
+  const savedPdf = await saveInvoicePdfFile(cnPayload, billingCfg.invoice.storageDir);
+  cnPayload.pdfFileName = savedPdf.fileName;
+
+  const created = await saasStore.createInvoiceRecord(cnPayload);
+  if (original) {
+    await saasStore.updateInvoiceStatus(original.invoiceNumber, 'REFUNDED');
+  }
+  return { ...created, pdfBuffer: savedPdf.buffer };
+}
+
+export async function listUserInvoices(accountId) {
+  return saasStore.listInvoicesByAccount(accountId);
+}
+
+export async function getAuthorizedInvoice(invoiceNumber, accountId) {
+  const invoice = await saasStore.getInvoiceByNumber(invoiceNumber);
+  if (!invoice || invoice.accountId !== accountId) {
+    throw Object.assign(new Error('Invoice not found.'), { status: 404, code: 'INVOICE_NOT_FOUND' });
+  }
+  return invoice;
+}
+
+export async function getAuthorizedInvoicePdf(invoiceNumber, accountId, env = process.env) {
+  const invoice = await getAuthorizedInvoice(invoiceNumber, accountId);
+  const storageDir = getBillingConfig(env).invoice.storageDir;
+  const buffer = await loadOrRenderInvoicePdf(invoice, storageDir);
+  return { invoice, buffer };
+}
+
+export default {
+  computeTaxBreakdown,
+  issueInvoiceForVerifiedPayment,
+  issueCreditNoteForRefund,
+  listUserInvoices,
+  getAuthorizedInvoice,
+  getAuthorizedInvoicePdf
+};
