@@ -754,7 +754,7 @@ select { background: var(--surface); color: var(--ink); border: 1px solid var(--
 .billing-toggle-wrap { display: flex; align-items: center; flex-direction: column; margin: 28px 0 29px; }
 .billing-toggle button { padding: 12px 20px; font-size: 12px; display: flex; gap: 10px; align-items: center; } .billing-toggle button > span { font-size: 8px; color: var(--green); border-radius: 5px; background: var(--mint-bg); padding: 4px 6px; }
 .billing-currency { color: var(--muted); font-size: 9px; margin-top: 12px; }
-.pricing-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; max-width: 925px; margin: 0 auto; }
+.pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; max-width: 1180px; margin: 0 auto; }
 .pricing-card { padding: 31px; position: relative; overflow: hidden; transition: transform .25s, box-shadow .25s; }
 .pricing-card:hover { transform: translateY(-4px); box-shadow: 0 15px 40px -20px #30534135; }
 .plan-eyebrow { font: 9px var(--mono); letter-spacing: 1.7px; color: var(--muted); margin-top: 24px; }
