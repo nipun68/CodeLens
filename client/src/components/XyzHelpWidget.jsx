@@ -248,3 +248,254 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
   useEffect(() => {
     if (account?.entitlements?.aiQuota?.xyz) {
       setQuota(account.entitlements.aiQuota.xyz);
+    }
+  }, [account?.entitlements?.aiQuota?.xyz]);
+
+  useEffect(() => {
+    if (!open) return;
+    inputRef.current?.focus();
+    api('/rag/status').then(setRagStatus).catch(() => {});
+    api('/ai/xyz/conversations')
+      .then(data => {
+        if (data.quota) setQuota(data.quota);
+        const latest = data.conversations?.[0];
+        if (latest) {
+          setConversationId(latest.conversationId);
+          setMessages(latest.messages || []);
+        }
+      })
+      .catch(() => {});
+  }, [open]);
+
+  useEffect(() => {
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    }
+  }, [messages, busy, error]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape' && open) closePanel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, closePanel]);
+
+  const sendMessage = async (textToSend) => {
+    const trimmed = String(textToSend ?? input).trim();
+    if (!trimmed || busy) return;
+
+    setError('');
+    setLastFailedPrompt('');
+    setBusy(true);
+    if (textToSend === undefined) setInput('');
+
+    const optimisticUser = { id: `tmp-${Date.now()}`, role: 'user', content: trimmed };
+    setMessages(prev => [...prev, optimisticUser]);
+
+    try {
+      const data = await api('/ai/xyz/chat', {
+        method: 'POST',
+        body: { conversationId, message: trimmed }
+      });
+      setConversationId(data.conversation.conversationId);
+      setMessages(data.conversation.messages || []);
+      if (data.quota) {
+        setQuota(data.quota);
+        setAccount?.(prev => prev?.entitlements ? {
+          ...prev,
+          entitlements: {
+            ...prev.entitlements,
+            aiQuota: {
+              shared: data.quota,
+              mentor: { ...data.quota, assistantType: 'mentor' },
+              xyz: { ...data.quota, assistantType: 'xyz' }
+            }
+          }
+        } : prev);
+      }
+    } catch (err) {
+      setMessages(prev => prev.filter(m => m.id !== optimisticUser.id));
+      setLastFailedPrompt(trimmed);
+      if (err.quota) setQuota(err.quota);
+      setError(err.message || 'XYZ could not respond right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClear = async () => {
+    if (busy) return;
+    if (conversationId) {
+      try {
+        await api(`/ai/xyz/conversations/${encodeURIComponent(conversationId)}`, { method: 'DELETE' });
+      } catch {}
+    }
+    setConversationId(null);
+    setMessages([]);
+    setError('');
+    setLastFailedPrompt('');
+  };
+
+  const resetPosition = useCallback(() => {
+    setPosition(null);
+    preOpenPosRef.current = null;
+    movedWhileOpenRef.current = false;
+    try { localStorage.removeItem(POS_STORAGE_KEY); } catch {}
+  }, []);
+
+  const rootStyle = position
+    ? { left: `${position.x}px`, top: `${position.y}px`, right: 'auto', bottom: 'auto' }
+    : undefined;
+
+  return (
+    <div
+      ref={rootRef}
+      style={rootStyle}
+      className={`xyz-widget-root align-${alignSide} ${isDragging ? 'is-dragging' : ''}`}
+    >
+      {open && (
+        <section
+          className="xyz-panel"
+          role="dialog"
+          aria-modal="false"
+          aria-label="XYZ Website Help Assistant"
+        >
+          <header
+            className="xyz-panel-header"
+            onPointerDown={startDrag}
+            onDoubleClick={resetPosition}
+            title="Drag to move XYZ anywhere on screen (double-click to reset)"
+          >
+            <div className="xyz-panel-brand">
+              <span className="xyz-drag-grip" aria-hidden="true">
+                <GripHorizontal size={15} />
+              </span>
+              <span className="xyz-avatar" aria-hidden="true">XYZ</span>
+              <div>
+                <h3>XYZ · CodeLens Help</h3>
+                <p>Product guide, billing &amp; troubleshooting</p>
+              </div>
+            </div>
+            <div className="xyz-panel-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={handleClear}
+                aria-label="Clear XYZ chat"
+                title="Clear chat"
+                disabled={busy || messages.length === 0}
+              >
+                <Trash2 size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={closePanel}
+                aria-label="Close XYZ Help Assistant"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </header>
+
+          {quota && (
+            <div className="xyz-quota-bar">
+              <AiUsageIndicator
+                quota={quota}
+                plan={account?.subscription?.plan || 'free'}
+                label="XYZ Help"
+                compact
+                onUpgrade={() => { setOpen(false); navigate?.('subscription'); }}
+              />
+            </div>
+          )}
+
+          <div className="xyz-messages" ref={bodyRef} aria-live="polite">
+            {messages.length === 0 && (
+              <div className="xyz-welcome">
+                <div className="xyz-welcome-badge">
+                  <Sparkles size={15} /> {ragStatus?.configured ? 'Azure AI Search RAG Active' : 'Grounded in CodeLens Docs'}
+                </div>
+                <h4>Hi! I’m XYZ, your CodeLens assistant.</h4>
+                <p>Ask me about code execution, data-structure visualizers, Free vs Pro vs Pro Max plans, Razorpay payments, invoices, or account settings.</p>
+                <div className="xyz-suggestions">
+                  {SUGGESTED_QUESTIONS.map(q => (
+                    <button key={q} type="button" className="xyz-suggestion-chip" onClick={() => sendMessage(q)}>
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {messages.map(m => (
+              <div key={m.id} className={`xyz-msg xyz-msg-${m.role}`}>
+                <div className="xyz-msg-bubble">
+                  <p>{m.content}</p>
+                  {Array.isArray(m.sources) && m.sources.length > 0 && (
+                    <div className="xyz-msg-sources">
+                      <BookOpen size={11} />
+                      <span>Sources: {m.sources.join(' · ')}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {busy && (
+              <div className="xyz-msg xyz-msg-assistant">
+                <div className="xyz-msg-bubble xyz-typing">XYZ is checking CodeLens docs…</div>
+              </div>
+            )}
+
+            {error && (
+              <div className="xyz-error-box" role="alert">
+                <AlertCircle size={15} />
+                <span>{error}</span>
+                {lastFailedPrompt && (
+                  <button type="button" className="xyz-retry-btn" onClick={() => sendMessage(lastFailedPrompt)}>
+                    <RotateCcw size={13} /> Retry
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <form
+            className="xyz-input-row"
+            onSubmit={e => { e.preventDefault(); sendMessage(); }}
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              placeholder="Ask XYZ about CodeLens…"
+              aria-label="Message XYZ Help Assistant"
+              maxLength={1500}
+              disabled={busy}
+            />
+            <button type="submit" className="xyz-send-btn" disabled={busy || !input.trim()} aria-label="Send message to XYZ">
+              <Send size={16} />
+            </button>
+          </form>
+        </section>
+      )}
+
+      <button
+        type="button"
+        className={`xyz-launcher ${open ? 'is-open' : ''}`}
+        onPointerDown={startDrag}
+        onClick={toggleOpen}
+        aria-expanded={open}
+        aria-label={open ? 'Hide XYZ Help Assistant' : 'Open XYZ Help Assistant'}
+        title="Click to toggle · Drag to move anywhere on screen"
+      >
+        <GripHorizontal size={15} className="xyz-launcher-grip" aria-hidden="true" />
+        {open ? <X size={20} /> : <MessageSquare size={20} />}
+        <span>Ask XYZ</span>
+      </button>
+    </div>
+  );
+}
