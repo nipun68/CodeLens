@@ -500,3 +500,254 @@ export async function getAiUsageRecord(accountId, assistantType, periodKey) {
   }
   const local = getLocalStore();
   return clone(local.aiUsage[key] || null);
+}
+
+/**
+ * Atomically reserves 1 AI message slot if (usedCount + reservedCount) < quotaLimit.
+ */
+export async function reserveAiQuota({ accountId, assistantType, periodKey, quotaLimit, resetAt }) {
+  const key = `${accountId}:${assistantType}:${periodKey}`;
+  return withResourceLock(`aiusage:${accountId}:${assistantType}`, async () => {
+    if (quotaLimit <= 0) {
+      return { allowed: false, usedCount: 0, reservedCount: 0, quotaLimit };
+    }
+    if (isMongoConnected()) {
+      // Ensure per-user record exists first (tolerate concurrent E11000 across instances)
+      try {
+        await AiUsage.updateOne(
+          { accountId, assistantType, periodKey },
+          {
+            $setOnInsert: {
+              _id: key,
+              accountId,
+              assistantType,
+              periodKey,
+              usedCount: 0,
+              reservedCount: 0,
+              totalInputTokens: 0,
+              totalOutputTokens: 0,
+              estimatedCostUsd: 0
+            },
+            $set: { quotaLimit, resetAt: resetAt || null }
+          },
+          { upsert: true }
+        );
+      } catch (err) {
+        if (err?.code !== 11000) throw err;
+        await AiUsage.updateOne(
+          { accountId, assistantType, periodKey },
+          { $set: { quotaLimit, resetAt: resetAt || null } }
+        );
+      }
+
+      // Atomic conditional increment using expression filter
+      const updated = await AiUsage.findOneAndUpdate(
+        {
+          accountId,
+          assistantType,
+          periodKey,
+          $expr: { $lt: [{ $add: ['$usedCount', '$reservedCount'] }, quotaLimit] }
+        },
+        { $inc: { reservedCount: 1 } },
+        { new: true, lean: true }
+      );
+      if (!updated) {
+        const current = await AiUsage.findOne({ accountId, assistantType, periodKey }).lean();
+        return {
+          allowed: false,
+          usedCount: current?.usedCount || 0,
+          reservedCount: current?.reservedCount || 0,
+          quotaLimit
+        };
+      }
+      return {
+        allowed: true,
+        usedCount: updated.usedCount,
+        reservedCount: updated.reservedCount,
+        quotaLimit
+      };
+    }
+
+    const local = getLocalStore();
+    if (!local.aiUsage[key]) {
+      local.aiUsage[key] = {
+        _id: key,
+        accountId,
+        assistantType,
+        periodKey,
+        usedCount: 0,
+        reservedCount: 0,
+        quotaLimit,
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        estimatedCostUsd: 0,
+        resetAt: resetAt ? new Date(resetAt).toISOString() : null
+      };
+    }
+    const rec = local.aiUsage[key];
+    rec.quotaLimit = quotaLimit;
+    rec.resetAt = resetAt ? new Date(resetAt).toISOString() : null;
+    if ((rec.usedCount + rec.reservedCount) >= quotaLimit) {
+      return { allowed: false, usedCount: rec.usedCount, reservedCount: rec.reservedCount, quotaLimit };
+    }
+    rec.reservedCount += 1;
+    await persistLocalStore();
+    return { allowed: true, usedCount: rec.usedCount, reservedCount: rec.reservedCount, quotaLimit };
+  });
+}
+
+export async function commitAiQuota({ accountId, assistantType, periodKey, inputTokens = 0, outputTokens = 0, estimatedCostUsd = 0 }) {
+  const key = `${accountId}:${assistantType}:${periodKey}`;
+  return withResourceLock(`aiusage:${accountId}:${assistantType}`, async () => {
+    if (isMongoConnected()) {
+      return AiUsage.findOneAndUpdate(
+        { accountId, assistantType, periodKey },
+        {
+          $inc: {
+            usedCount: 1,
+            reservedCount: -1,
+            totalInputTokens: Math.max(0, inputTokens),
+            totalOutputTokens: Math.max(0, outputTokens),
+            estimatedCostUsd: Math.max(0, estimatedCostUsd)
+          }
+        },
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const rec = local.aiUsage[key];
+    if (!rec) return null;
+    rec.usedCount += 1;
+    rec.reservedCount = Math.max(0, rec.reservedCount - 1);
+    rec.totalInputTokens += Math.max(0, inputTokens);
+    rec.totalOutputTokens += Math.max(0, outputTokens);
+    rec.estimatedCostUsd += Math.max(0, estimatedCostUsd);
+    await persistLocalStore();
+    return clone(rec);
+  });
+}
+
+export async function rollbackAiQuota({ accountId, assistantType, periodKey }) {
+  const key = `${accountId}:${assistantType}:${periodKey}`;
+  return withResourceLock(`aiusage:${accountId}:${assistantType}`, async () => {
+    if (isMongoConnected()) {
+      return AiUsage.findOneAndUpdate(
+        { accountId, assistantType, periodKey, reservedCount: { $gt: 0 } },
+        { $inc: { reservedCount: -1 } },
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const rec = local.aiUsage[key];
+    if (!rec) return null;
+    rec.reservedCount = Math.max(0, rec.reservedCount - 1);
+    await persistLocalStore();
+    return clone(rec);
+  });
+}
+
+// ============================================================================
+// 7. AI CONVERSATIONS
+// ============================================================================
+
+export async function getAiConversation(conversationId, accountId) {
+  if (!conversationId || !accountId) return null;
+  if (isMongoConnected()) {
+    return AiConversation.findOne({ conversationId, accountId }).lean();
+  }
+  const local = getLocalStore();
+  const conv = local.aiConversations[conversationId];
+  if (!conv || conv.accountId !== accountId) return null;
+  if (conv.expiresAt && new Date(conv.expiresAt).getTime() <= Date.now()) return null;
+  return clone(conv);
+}
+
+export async function listAiConversations(accountId, assistantType = null) {
+  if (!accountId) return [];
+  if (isMongoConnected()) {
+    const q = { accountId };
+    if (assistantType) q.assistantType = assistantType;
+    return AiConversation.find(q).sort({ updatedAt: -1 }).limit(30).lean();
+  }
+  const local = getLocalStore();
+  const now = Date.now();
+  return clone(
+    Object.values(local.aiConversations)
+      .filter(c => c.accountId === accountId && (!assistantType || c.assistantType === assistantType) && (!c.expiresAt || new Date(c.expiresAt).getTime() > now))
+      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+      .slice(0, 30)
+  );
+}
+
+export async function saveAiConversation(conversation) {
+  const now = new Date();
+  const id = conversation.conversationId || randomUUID();
+  return withResourceLock(`conv:${id}`, async () => {
+    if (isMongoConnected()) {
+      return AiConversation.findOneAndUpdate(
+        { conversationId: id, accountId: conversation.accountId },
+        {
+          $set: {
+            conversationId: id,
+            accountId: conversation.accountId,
+            assistantType: conversation.assistantType,
+            title: conversation.title || 'Conversation',
+            messages: (conversation.messages || []).slice(-60),
+            contextMeta: conversation.contextMeta || {},
+            expiresAt: conversation.expiresAt || null,
+            updatedAt: now
+          },
+          $setOnInsert: { _id: id, createdAt: now }
+        },
+        { upsert: true, new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.aiConversations[id];
+    if (existing && existing.accountId !== conversation.accountId) {
+      const err = new Error('Forbidden');
+      err.status = 403;
+      throw err;
+    }
+    local.aiConversations[id] = {
+      _id: id,
+      conversationId: id,
+      accountId: conversation.accountId,
+      assistantType: conversation.assistantType,
+      title: conversation.title || 'Conversation',
+      messages: (conversation.messages || []).slice(-60),
+      contextMeta: conversation.contextMeta || {},
+      expiresAt: conversation.expiresAt ? new Date(conversation.expiresAt).toISOString() : null,
+      createdAt: existing?.createdAt || now.toISOString(),
+      updatedAt: now.toISOString()
+    };
+    await persistLocalStore();
+    return clone(local.aiConversations[id]);
+  });
+}
+
+export async function deleteAiConversation(conversationId, accountId) {
+  if (!conversationId || !accountId) return false;
+  if (isMongoConnected()) {
+    const res = await AiConversation.deleteOne({ conversationId, accountId });
+    return res.deletedCount > 0;
+  }
+  const local = getLocalStore();
+  const existing = local.aiConversations[conversationId];
+  if (!existing || existing.accountId !== accountId) return false;
+  delete local.aiConversations[conversationId];
+  await persistLocalStore();
+  return true;
+}
+
+// ============================================================================
+// 8. INVOICE RECORDS (IMMUTABLE SNAPSHOTS)
+// ============================================================================
+
+export async function createInvoiceRecord(invoice) {
+  return withResourceLock(`inv:${invoice.orderId}:${invoice.type}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      const existing = await InvoiceRecord.findOne({ orderId: invoice.orderId, type: invoice.type }).lean();
+      if (existing) return { created: false, invoice: existing };
+      try {
