@@ -751,3 +751,254 @@ export async function createInvoiceRecord(invoice) {
       const existing = await InvoiceRecord.findOne({ orderId: invoice.orderId, type: invoice.type }).lean();
       if (existing) return { created: false, invoice: existing };
       try {
+        const created = await InvoiceRecord.create({
+          _id: invoice.invoiceNumber,
+          ...invoice,
+          immutable: true,
+          issuedAt: invoice.issuedAt || now
+        });
+        return { created: true, invoice: created.toObject() };
+      } catch (err) {
+        if (err.code === 11000) {
+          const dup = await InvoiceRecord.findOne({ orderId: invoice.orderId, type: invoice.type }).lean();
+          if (dup) return { created: false, invoice: dup };
+        }
+        throw err;
+      }
+    }
+    const local = getLocalStore();
+    const existing = Object.values(local.invoiceRecords).find(i => i.orderId === invoice.orderId && i.type === invoice.type);
+    if (existing) return { created: false, invoice: clone(existing) };
+    const doc = {
+      _id: invoice.invoiceNumber,
+      ...invoice,
+      immutable: true,
+      issuedAt: (invoice.issuedAt || now).toISOString ? (invoice.issuedAt || now).toISOString() : (invoice.issuedAt || now.toISOString()),
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString()
+    };
+    local.invoiceRecords[doc.invoiceNumber] = doc;
+    await persistLocalStore();
+    return { created: true, invoice: clone(doc) };
+  });
+}
+
+export async function getInvoiceByNumber(invoiceNumber) {
+  if (!invoiceNumber) return null;
+  if (isMongoConnected()) {
+    return InvoiceRecord.findOne({ invoiceNumber }).lean();
+  }
+  const local = getLocalStore();
+  return clone(local.invoiceRecords[invoiceNumber] || null);
+}
+
+export async function getInvoiceByOrderAndType(orderId, type = 'receipt') {
+  if (!orderId) return null;
+  if (isMongoConnected()) {
+    return InvoiceRecord.findOne({ orderId, type }).lean();
+  }
+  const local = getLocalStore();
+  return clone(Object.values(local.invoiceRecords).find(i => i.orderId === orderId && i.type === type) || null);
+}
+
+export async function listInvoicesByAccount(accountId) {
+  if (!accountId) return [];
+  if (isMongoConnected()) {
+    return InvoiceRecord.find({ accountId }).sort({ issuedAt: -1 }).lean();
+  }
+  const local = getLocalStore();
+  return clone(
+    Object.values(local.invoiceRecords)
+      .filter(i => i.accountId === accountId)
+      .sort((a, b) => new Date(b.issuedAt) - new Date(a.issuedAt))
+  );
+}
+
+export async function countInvoicesForPrefix(prefix) {
+  if (isMongoConnected()) {
+    return InvoiceRecord.countDocuments({ invoiceNumber: { $regex: `^${prefix}` } });
+  }
+  const local = getLocalStore();
+  return Object.keys(local.invoiceRecords).filter(k => k.startsWith(prefix)).length;
+}
+
+export async function updateInvoiceStatus(invoiceNumber, status) {
+  // Only status transition (e.g. PAID -> REFUNDED) is allowed; financial snapshots stay immutable
+  return withResourceLock(`invstat:${invoiceNumber}`, async () => {
+    if (isMongoConnected()) {
+      return InvoiceRecord.findOneAndUpdate(
+        { invoiceNumber },
+        { $set: { status, updatedAt: new Date() } },
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.invoiceRecords[invoiceNumber];
+    if (!existing) return null;
+    existing.status = status;
+    existing.updatedAt = new Date().toISOString();
+    await persistLocalStore();
+    return clone(existing);
+  });
+}
+
+export async function updateInvoiceEmailStatus(invoiceNumber, { emailDeliveryStatus, emailSentAt = null, lastEmailError = null } = {}) {
+  // Only email delivery tracking fields are mutable; financial amounts & snapshots remain immutable
+  return withResourceLock(`invemail:${invoiceNumber}`, async () => {
+    const now = new Date();
+    const patch = {
+      ...(emailDeliveryStatus ? { emailDeliveryStatus } : {}),
+      ...(emailSentAt !== undefined ? { emailSentAt } : {}),
+      ...(lastEmailError !== undefined ? { lastEmailError } : {}),
+      updatedAt: now
+    };
+    if (isMongoConnected()) {
+      return InvoiceRecord.findOneAndUpdate(
+        { invoiceNumber },
+        { $set: patch },
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.invoiceRecords[invoiceNumber];
+    if (!existing) return null;
+    Object.assign(existing, {
+      ...patch,
+      emailSentAt: patch.emailSentAt instanceof Date ? patch.emailSentAt.toISOString() : patch.emailSentAt,
+      updatedAt: now.toISOString()
+    });
+    await persistLocalStore();
+    return clone(existing);
+  });
+}
+
+// ============================================================================
+// 9. EMAIL DELIVERY LOGS
+// ============================================================================
+
+export async function createEmailDeliveryLog(log) {
+  const now = new Date();
+  const doc = {
+    _id: log.logId || randomUUID(),
+    logId: log.logId || `eml-${randomUUID()}`,
+    accountId: log.accountId || null,
+    recipient: log.recipient,
+    templateType: log.templateType,
+    relatedEntityId: log.relatedEntityId || null,
+    status: log.status || 'queued',
+    attempts: log.attempts ?? 0,
+    maxAttempts: log.maxAttempts ?? 4,
+    nextRetryAt: log.nextRetryAt || null,
+    lastError: log.lastError || null,
+    messageId: log.messageId || null,
+    mode: log.mode || null,
+    payloadMeta: log.payloadMeta || {}
+  };
+  if (isMongoConnected()) {
+    const created = await EmailDeliveryLog.create(doc);
+    return created.toObject();
+  }
+  const local = getLocalStore();
+  local.emailDeliveryLogs[doc.logId] = {
+    ...doc,
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString()
+  };
+  await persistLocalStore();
+  return clone(local.emailDeliveryLogs[doc.logId]);
+}
+
+export async function updateEmailDeliveryLog(logId, updates) {
+  return withResourceLock(`emlog:${logId}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      return EmailDeliveryLog.findOneAndUpdate(
+        { logId },
+        { $set: { ...updates, updatedAt: now } },
+        { new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.emailDeliveryLogs[logId];
+    if (!existing) return null;
+    Object.assign(existing, updates, { updatedAt: now.toISOString() });
+    await persistLocalStore();
+    return clone(existing);
+  });
+}
+
+export async function listEmailDeliveryLogs({ accountId = null, status = null, limit = 50 } = {}) {
+  if (isMongoConnected()) {
+    const q = {};
+    if (accountId) q.accountId = accountId;
+    if (status) q.status = status;
+    return EmailDeliveryLog.find(q).sort({ createdAt: -1 }).limit(limit).lean();
+  }
+  const local = getLocalStore();
+  return clone(
+    Object.values(local.emailDeliveryLogs)
+      .filter(l => (!accountId || l.accountId === accountId) && (!status || l.status === status))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, limit)
+  );
+}
+
+export async function listRetryableEmailLogs(now = new Date()) {
+  if (isMongoConnected()) {
+    return EmailDeliveryLog.find({
+      status: { $in: ['failed', 'retrying'] },
+      $expr: { $lt: ['$attempts', '$maxAttempts'] },
+      $or: [{ nextRetryAt: null }, { nextRetryAt: { $lte: now } }]
+    }).limit(20).lean();
+  }
+  const local = getLocalStore();
+  const nowMs = now.getTime();
+  return clone(
+    Object.values(local.emailDeliveryLogs)
+      .filter(l =>
+        ['failed', 'retrying'].includes(l.status) &&
+        l.attempts < l.maxAttempts &&
+        (!l.nextRetryAt || new Date(l.nextRetryAt).getTime() <= nowMs)
+      )
+      .slice(0, 20)
+  );
+}
+
+// ============================================================================
+// 10. LEARNING GOALS & PROGRESS
+// ============================================================================
+
+export async function getLearningGoal(accountId) {
+  if (!accountId) return null;
+  if (isMongoConnected()) {
+    return LearningGoal.findOne({ accountId }).lean();
+  }
+  const local = getLocalStore();
+  return clone(local.learningGoals[accountId] || null);
+}
+
+export async function upsertLearningGoal(accountId, updates) {
+  return withResourceLock(`lgoal:${accountId}`, async () => {
+    const now = new Date();
+    if (isMongoConnected()) {
+      return LearningGoal.findOneAndUpdate(
+        { accountId },
+        {
+          $set: { ...updates, accountId, updatedAt: now },
+          $setOnInsert: { _id: accountId, createdAt: now }
+        },
+        { upsert: true, new: true, lean: true }
+      );
+    }
+    const local = getLocalStore();
+    const existing = local.learningGoals[accountId] || { _id: accountId, accountId, createdAt: now.toISOString() };
+    local.learningGoals[accountId] = {
+      ...existing,
+      ...updates,
+      accountId,
+      updatedAt: now.toISOString()
+    };
+    await persistLocalStore();
+    return clone(local.learningGoals[accountId]);
+  });
+}
