@@ -8,11 +8,11 @@ import { Button, CheckItem, Modal, PageHeading } from '../components.jsx';
 import AiUsageIndicator from '../components/AiUsageIndicator.jsx';
 
 const faqs = [
-  ['What’s included in the free plan?', 'Your own workspace, 10 code reviews per UTC day, 5 saved snippets, daily check-ins, and the four built-in learning paths. No credit card needed.'],
-  ['Is Pulse assistant an AI model?', 'No. It uses deterministic static checks for JavaScript, HTML, and CSS. The Guide tab explains those findings with rule-based help. It does not execute code, call an AI provider, or guarantee correctness.'],
-  ['Can I cancel whenever I want?', 'Yes. Paid subscriptions are managed through the Stripe billing portal. Cancelling a paid plan keeps access until the end of its billing period. Demo Pro can be cancelled immediately here.'],
-  ['What happens to my data if I downgrade?', 'Your saved snippets and learning paths remain available. You can still export or delete snippets and complete existing lessons, but adding beyond free plan limits requires Pro.'],
-  ['How does demo billing work?', 'Without Stripe configuration in local development, you can activate a clearly labeled demo Pro plan. No card is collected, no payment is processed, and no subscription exists in Stripe. Configure Stripe test keys to test real checkout.'],
+  ['What’s included in the free plan?', 'Your own workspace, 10 code reviews per UTC day, 5 saved snippets, daily check-ins, Array interactive visualizer, Career Goal Mode basics, and your configured Free AI Mentor quota. No credit card needed.'],
+  ['How do CodeLens AI Mentor and XYZ work?', 'Both assistants run on the server using Azure AI Foundry when configured. XYZ is grounded in CodeLens documentation for product help, while AI Mentor explains code, Big-O complexity, and data structures without fabricating execution results.'],
+  ['How do Razorpay payments and invoices work?', 'Checkout creates a server-priced INR order via the official Razorpay SDK and opens the secure Razorpay Checkout modal (supporting UPI, cards, and netbanking). Subscriptions unlock only after cryptographic HMAC-SHA256 verification and/or signed webhook confirmation, then issue a downloadable PDF invoice.'],
+  ['Can I cancel whenever I want?', 'Yes. Paid subscriptions can be cancelled at period end in Plans & billing while preserving your existing snippets and progress through the remainder of your billing period.'],
+  ['What happens to my data if I downgrade?', 'Your saved snippets and learning paths remain available. You can still export or delete snippets and complete existing lessons, but adding beyond free plan limits requires Pro or Pro Max.']
 ];
 
 export default function Subscription({ account, setAccount, mutate, notify, setModal, refresh }) {
