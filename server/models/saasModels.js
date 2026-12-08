@@ -152,3 +152,158 @@ paymentTransactionSchema.index(
 /**
  * 5. WebhookEvent — Idempotent replay-protected webhook delivery log
  */
+const webhookEventSchema = new mongoose.Schema({
+  _id: String,
+  provider: { type: String, required: true },
+  deliveryId: { type: String, required: true },
+  eventType: { type: String, required: true },
+  orderId: { type: String, default: null, index: true },
+  providerPaymentId: { type: String, default: null },
+  signatureVerified: { type: Boolean, required: true, default: false },
+  payloadHash: { type: String, required: true },
+  status: { type: String, enum: ['RECEIVED', 'PROCESSED', 'DUPLICATE', 'REJECTED', 'FAILED'], default: 'RECEIVED' },
+  error: { type: String, default: null },
+  receivedAt: { type: Date, default: Date.now },
+  processedAt: { type: Date, default: null }
+}, { timestamps: true });
+
+webhookEventSchema.index({ provider: 1, deliveryId: 1 }, { unique: true });
+
+/**
+ * 6. AiUsage — Atomic quota tracking and cost telemetry per user/assistant/period
+ */
+const aiUsageSchema = new mongoose.Schema({
+  _id: String,
+  accountId: { type: String, required: true },
+  assistantType: { type: String, required: true, enum: ['shared', 'mentor', 'xyz'] },
+  periodKey: { type: String, required: true }, // e.g., '2026-11', '2026-11-30', or 'lifetime'
+  usedCount: { type: Number, required: true, default: 0, min: 0 },
+  reservedCount: { type: Number, required: true, default: 0, min: 0 },
+  quotaLimit: { type: Number, required: true, min: 0 },
+  totalInputTokens: { type: Number, default: 0, min: 0 },
+  totalOutputTokens: { type: Number, default: 0, min: 0 },
+  estimatedCostUsd: { type: Number, default: 0, min: 0 },
+  resetAt: { type: Date, default: null }
+}, { timestamps: true });
+
+aiUsageSchema.index({ accountId: 1, assistantType: 1, periodKey: 1 }, { unique: true });
+
+/**
+ * 7. AiConversation — Persistent conversation history with retention TTL
+ */
+const aiConversationSchema = new mongoose.Schema({
+  _id: String,
+  conversationId: { type: String, required: true, unique: true },
+  accountId: { type: String, required: true },
+  assistantType: { type: String, required: true, enum: ['mentor', 'xyz'] },
+  title: { type: String, default: 'New Conversation' },
+  messages: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  contextMeta: { type: mongoose.Schema.Types.Mixed, default: {} },
+  expiresAt: { type: Date, default: null }
+}, { timestamps: true });
+
+aiConversationSchema.index({ accountId: 1, assistantType: 1, updatedAt: -1 });
+aiConversationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+/**
+ * 8. InvoiceRecord — Immutable historical invoice / receipt / credit-note snapshots
+ */
+const invoiceRecordSchema = new mongoose.Schema({
+  _id: String,
+  invoiceNumber: { type: String, required: true, unique: true },
+  accountId: { type: String, required: true },
+  orderId: { type: String, required: true },
+  transactionId: { type: String, default: null },
+  type: { type: String, required: true, enum: ['invoice', 'receipt', 'credit_note'], default: 'receipt' },
+  parentInvoiceId: { type: String, default: null },
+  immutable: { type: Boolean, default: true },
+  sellerSnapshot: { type: mongoose.Schema.Types.Mixed, required: true },
+  buyerSnapshot: { type: mongoose.Schema.Types.Mixed, required: true },
+  planSnapshot: { type: mongoose.Schema.Types.Mixed, required: true },
+  lineItems: { type: [mongoose.Schema.Types.Mixed], required: true },
+  subtotalMinor: { type: Number, required: true },
+  discountMinor: { type: Number, default: 0 },
+  taxableMinor: { type: Number, default: null },
+  taxBreakdown: { type: mongoose.Schema.Types.Mixed, required: true },
+  totalMinor: { type: Number, required: true },
+  currency: { type: String, required: true },
+  status: { type: String, required: true, enum: ['PAID', 'REFUNDED', 'VOID', 'CREDIT_NOTE_ISSUED'], default: 'PAID' },
+  paymentGateway: { type: String, default: 'razorpay' },
+  razorpayOrderId: { type: String, default: null },
+  razorpayPaymentId: { type: String, default: null },
+  paymentMethod: { type: String, default: null },
+  paymentReference: { type: String, default: null },
+  billingPeriodStart: { type: Date, default: null },
+  billingPeriodEnd: { type: Date, default: null },
+  pdfFileName: { type: String, default: null },
+  emailDeliveryStatus: { type: String, enum: ['queued', 'sent', 'retrying', 'failed', 'skipped'], default: 'queued' },
+  emailSentAt: { type: Date, default: null },
+  lastEmailError: { type: String, default: null },
+  issuedAt: { type: Date, required: true, default: Date.now }
+}, { timestamps: true });
+
+invoiceRecordSchema.index({ accountId: 1, issuedAt: -1 });
+invoiceRecordSchema.index({ orderId: 1, type: 1 }, { unique: true });
+
+/**
+ * 9. EmailDeliveryLog — Transactional email audit & retry queue
+ */
+const emailDeliveryLogSchema = new mongoose.Schema({
+  _id: String,
+  logId: { type: String, required: true, unique: true },
+  accountId: { type: String, default: null, index: true },
+  recipient: { type: String, required: true },
+  templateType: { type: String, required: true },
+  relatedEntityId: { type: String, default: null, index: true },
+  status: { type: String, required: true, enum: ['queued', 'sent', 'failed', 'retrying'], default: 'queued' },
+  attempts: { type: Number, default: 0 },
+  maxAttempts: { type: Number, default: 4 },
+  nextRetryAt: { type: Date, default: null },
+  lastError: { type: String, default: null },
+  messageId: { type: String, default: null },
+  mode: { type: String, default: null },
+  payloadMeta: { type: mongoose.Schema.Types.Mixed, default: {} }
+}, { timestamps: true });
+
+emailDeliveryLogSchema.index({ status: 1, nextRetryAt: 1 });
+
+/**
+ * 10. LearningGoal — Career Goal Mode roadmaps, assessments, weak topics & progress
+ */
+const learningGoalSchema = new mongoose.Schema({
+  _id: String,
+  accountId: { type: String, required: true, unique: true },
+  targetRole: { type: String, required: true, default: 'software-engineer-intern' },
+  customRoleTitle: { type: String, default: '' },
+  experienceLevel: { type: String, enum: ['beginner', 'intermediate', 'advanced'], default: 'beginner' },
+  skillAssessment: { type: mongoose.Schema.Types.Mixed, default: {} },
+  roadmapModules: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  weeklyObjectives: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  weakTopics: { type: [String], default: [] },
+  practiceHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  projectRecommendations: { type: [mongoose.Schema.Types.Mixed], default: [] }
+}, { timestamps: true });
+
+export const UserSubscription = mongoose.models.UserSubscription || mongoose.model('UserSubscription', userSubscriptionSchema);
+export const SubscriptionPlan = mongoose.models.SubscriptionPlan || mongoose.model('SubscriptionPlan', subscriptionPlanSchema);
+export const SubscriptionOrder = mongoose.models.SubscriptionOrder || mongoose.model('SubscriptionOrder', subscriptionOrderSchema);
+export const PaymentTransaction = mongoose.models.PaymentTransaction || mongoose.model('PaymentTransaction', paymentTransactionSchema);
+export const WebhookEvent = mongoose.models.WebhookEvent || mongoose.model('WebhookEvent', webhookEventSchema);
+export const AiUsage = mongoose.models.AiUsage || mongoose.model('AiUsage', aiUsageSchema);
+export const AiConversation = mongoose.models.AiConversation || mongoose.model('AiConversation', aiConversationSchema);
+export const InvoiceRecord = mongoose.models.InvoiceRecord || mongoose.model('InvoiceRecord', invoiceRecordSchema);
+export const EmailDeliveryLog = mongoose.models.EmailDeliveryLog || mongoose.model('EmailDeliveryLog', emailDeliveryLogSchema);
+export const LearningGoal = mongoose.models.LearningGoal || mongoose.model('LearningGoal', learningGoalSchema);
+
+export default {
+  UserSubscription,
+  SubscriptionPlan,
+  SubscriptionOrder,
+  PaymentTransaction,
+  WebhookEvent,
+  AiUsage,
+  AiConversation,
+  InvoiceRecord,
+  EmailDeliveryLog,
+  LearningGoal
+};
