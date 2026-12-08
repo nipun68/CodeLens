@@ -1,4 +1,5 @@
 import { parse } from 'acorn';
+import { traceWithJsAst } from './jsAstTracer.js';
 
 /**
  * Built-in algorithm implementations with exact step-by-step traces
@@ -1399,7 +1400,7 @@ export function runJavaScriptCode(code) {
   };
 }
 
-export function traceJavaScriptCode(code) {
+export function traceJavaScriptCode(code, options = {}) {
   // 1. FULL-SOURCE SYNTAX VALIDATION VIA ACORN
   const validation = validateJavaScriptSyntax(code);
   if (!validation.valid) {
