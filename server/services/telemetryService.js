@@ -170,3 +170,175 @@ export class TelemetryService {
   getStatus() {
     return {
       provider: 'azure-application-insights',
+      enabled: this.env.APPLICATIONINSIGHTS_ENABLED !== 'false',
+      configured: this.isConfigured() || Boolean(this.client),
+      active: this.active,
+      cloudRole: this.cloudRole,
+      reason: this.initReason
+    };
+  }
+
+  trackAiRequest({
+    requestId,
+    assistantType = 'general',
+    modelDeployment = 'unconfigured',
+    apiMode = 'auto',
+    endpoint = '',
+    tier = 'free',
+    status = 'ok',
+    errorCode = null,
+    httpStatus = 200,
+    inputTokens = 0,
+    outputTokens = 0,
+    reasoningTokens = 0,
+    totalTokens = 0,
+    estimatedCostUsd = 0,
+    latencyMs = 0,
+    adaptedParameters = false
+  } = {}) {
+    if (!this.client) return false;
+
+    const properties = {
+      requestId: String(requestId || ''),
+      assistantType: String(assistantType),
+      modelDeployment: String(modelDeployment),
+      apiMode: String(apiMode),
+      tier: String(tier),
+      status: String(status),
+      errorCode: errorCode ? String(errorCode) : 'NONE',
+      adaptedParameters: adaptedParameters ? 'true' : 'false'
+    };
+
+    const measurements = {
+      latencyMs: Number(latencyMs) || 0,
+      inputTokens: Number(inputTokens) || 0,
+      outputTokens: Number(outputTokens) || 0,
+      reasoningTokens: Number(reasoningTokens) || 0,
+      totalTokens: Number(totalTokens) || (Number(inputTokens) + Number(outputTokens)),
+      estimatedCostUsd: Number(estimatedCostUsd) || 0
+    };
+
+    try {
+      this.client.trackEvent?.({
+        name: 'CodeLens.AI.Request',
+        properties,
+        measurements
+      });
+
+      this.client.trackDependency?.({
+        target: safeHostname(endpoint),
+        name: `AzureAIFoundry.${modelDeployment}`,
+        data: redactTelemetryValue(`${apiMode}:${assistantType}`, this.env),
+        duration: Number(latencyMs) || 0,
+        resultCode: Number(httpStatus) || (status === 'ok' ? 200 : 500),
+        success: status === 'ok',
+        dependencyTypeName: 'HTTP (Azure AI Foundry)',
+        properties
+      });
+
+      this.client.trackMetric?.({ name: 'ai_latency_ms', value: measurements.latencyMs, properties });
+      this.client.trackMetric?.({ name: 'ai_tokens_total', value: measurements.totalTokens, properties });
+      this.client.trackMetric?.({ name: 'ai_estimated_cost_usd', value: measurements.estimatedCostUsd, properties });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  trackAiException(error, properties = {}) {
+    if (!this.client || !error) return false;
+    try {
+      const sanitizedError = new Error(redactTelemetryValue(error.message || 'AI error', this.env));
+      sanitizedError.name = error.code || error.name || 'AIError';
+
+      const safeProps = {};
+      for (const [k, v] of Object.entries(properties)) {
+        if (!/prompt|code|password|secret|token|apikey|api_key|authorization|cookie/i.test(k)) {
+          safeProps[k] = typeof v === 'string' ? redactTelemetryValue(v, this.env) : String(v);
+        }
+      }
+
+      this.client.trackException?.({
+        exception: sanitizedError,
+        properties: safeProps
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  trackRagEvent({
+    requestId,
+    event,
+    assistantType = 'shared',
+    status = 'ok',
+    resultCount = 0,
+    retrievalLatencyMs = 0,
+    embeddingLatencyMs = 0,
+    errorCategory = null
+  } = {}) {
+    if (!this.client || !event) return false;
+    try {
+      this.client.trackEvent?.({
+        name: `CodeLens.RAG.${event}`,
+        properties: {
+          requestId: String(requestId || ''),
+          assistantType: String(assistantType),
+          status: String(status),
+          errorCategory: errorCategory ? String(errorCategory) : 'NONE'
+        },
+        measurements: {
+          resultCount: Number(resultCount) || 0,
+          retrievalLatencyMs: Number(retrievalLatencyMs) || 0,
+          embeddingLatencyMs: Number(embeddingLatencyMs) || 0
+        }
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  trackAuditEvent({
+    requestId,
+    action,
+    outcome = 'allowed',
+    accountIdHash = null,
+    assistantType = 'system',
+    reason = null
+  } = {}) {
+    if (!action) return false;
+    const entry = {
+      event: 'security_audit',
+      timestamp: new Date().toISOString(),
+      requestId: String(requestId || ''),
+      action: String(action),
+      outcome: String(outcome),
+      assistantType: String(assistantType),
+      ...(accountIdHash ? { accountRef: String(accountIdHash).slice(0, 12) } : {}),
+      ...(reason ? { reason: redactTelemetryValue(String(reason), this.env).slice(0, 120) } : {})
+    };
+    if (this.env.NODE_ENV !== 'test') {
+      this.logger.info?.(JSON.stringify(entry));
+    }
+    this.client?.trackEvent?.({
+      name: `CodeLens.Audit.${action}`,
+      properties: entry
+    });
+    return true;
+  }
+}
+
+export const telemetryService = new TelemetryService();
+
+export async function initTelemetry(env = process.env) {
+  telemetryService.env = env;
+  return telemetryService.init();
+}
+
+export function getTelemetryStatus() {
+  return telemetryService.getStatus();
+}
+
+export default telemetryService;
