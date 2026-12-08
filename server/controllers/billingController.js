@@ -1,5 +1,34 @@
-import { findAccount, mutateAccount, getAccount } from '../models/index.js';
-import { fail, publicAccount } from '../middleware/authMiddleware.js';
+import { findAccount, mutateAccount, getAccount, saasStore } from '../models/index.js';
+import {
+  fail,
+  publicAccountWithEntitlements
+} from '../middleware/authMiddleware.js';
+import { getBillingConfig } from '../config/billingConfig.js';
+import {
+  getPlansCatalog,
+  createRazorpayOrder,
+  verifyRazorpayCheckoutPayment,
+  processRazorpayWebhook,
+  getAuthorizedOrder,
+  cancelRazorpayOrder,
+  getAuthoritativeSubscription,
+  cancelPaidSubscriptionService
+} from '../services/billingService.js';
+import {
+  listUserInvoices,
+  getAuthorizedInvoice,
+  getAuthorizedInvoicePdf
+} from '../services/invoiceService.js';
+import { resendInvoiceEmail } from '../services/emailDeliveryService.js';
+
+export const getBillingPlans = async (req, res, next) => {
+  try {
+    const catalog = await getPlansCatalog();
+    res.json(catalog);
+  } catch (err) {
+    next(err);
+  }
+};
 
 export const handleWebhook = async (req, res, next, stripe) => {
   if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) {
@@ -22,12 +51,30 @@ export const handleWebhook = async (req, res, next, stripe) => {
         const sub = await stripe.subscriptions.retrieve(payload.id);
         const price = sub.items.data[0]?.price;
         const validPrice = [process.env.STRIPE_PRO_MONTHLY_PRICE_ID, process.env.STRIPE_PRO_YEARLY_PRICE_ID].filter(Boolean).includes(price?.id);
+        const isActivePro = validPrice && ['active', 'trialing'].includes(sub.status);
+        const periodEnd = sub.items.data[0]?.current_period_end
+          ? new Date(sub.items.data[0].current_period_end * 1000)
+          : null;
+
+        await saasStore.upsertUserSubscription(account._id, {
+          planId: isActivePro ? (price?.recurring?.interval === 'year' ? 'pro_yearly' : 'pro_monthly') : 'free',
+          tier: isActivePro ? 'pro' : 'free',
+          status: sub.status,
+          interval: price?.recurring?.interval === 'year' ? 'yearly' : 'monthly',
+          provider: 'stripe',
+          providerSubscriptionId: sub.id,
+          providerCustomerId: customerId,
+          cancelAtPeriodEnd: sub.cancel_at_period_end,
+          currentPeriodEnd: periodEnd
+        });
+
         await mutateAccount(account._id, a => {
           a.state.subscription = {
-            plan: validPrice && ['active', 'trialing'].includes(sub.status) ? 'pro' : 'free',
+            plan: isActivePro ? 'pro' : 'free',
             status: sub.status,
             interval: price?.recurring?.interval === 'year' ? 'yearly' : 'monthly',
             demo: false,
+            provider: 'stripe',
             id: sub.id,
             cancelAtPeriodEnd: sub.cancel_at_period_end,
             currentPeriodEnd: sub.items.data[0]?.current_period_end || null
