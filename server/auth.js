@@ -26,8 +26,14 @@ import {
   sendPasswordChangedEmail
 } from './email.js';
 
-export function createAuthRouter({ secret, production, appUrl, publicAccount, token, fail, text }) {
+export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appUrl, publicAccount, token, fail, text }) {
   const router = express.Router();
+  const resolveOAuthCallbackUrl = (provider, envVarName) => {
+    const explicit = String(process.env[envVarName] || '').trim();
+    if (explicit) return explicit;
+    const base = (apiBaseUrl || appUrl || '').replace(/\/+$/, '');
+    return `${base}/api/auth/${provider}/callback`;
+  };
 
   const authLimiter = rateLimit({
     windowMs: 15 * 60000,
@@ -160,7 +166,7 @@ export function createAuthRouter({ secret, production, appUrl, publicAccount, to
       token(res, account._id);
 
       res.status(200).json({
-        ...publicAccount(account),
+        ...(await publicAccount(account)),
         pendingVerification: true,
         emailVerified: false,
         email,
@@ -247,7 +253,7 @@ export function createAuthRouter({ secret, production, appUrl, publicAccount, to
         success: true,
         verified: true,
         emailVerified: true,
-        account: publicAccount(updatedAccount),
+        account: await publicAccount(updatedAccount),
         message: 'Email successfully verified. Welcome to CodeLens!'
       });
     } catch (err) {
@@ -331,7 +337,7 @@ export function createAuthRouter({ secret, production, appUrl, publicAccount, to
       if (account.emailVerified === false) {
         token(res, account._id);
         return res.json({
-          ...publicAccount(account),
+          ...(await publicAccount(account)),
           pendingVerification: true,
           emailVerified: false,
           maskedEmail: maskEmail(email),
@@ -340,7 +346,7 @@ export function createAuthRouter({ secret, production, appUrl, publicAccount, to
       }
 
       token(res, account._id);
-      res.json(publicAccount(account));
+      res.json(await publicAccount(account));
     } catch (err) {
       next(err);
     }
@@ -367,14 +373,9 @@ export function createAuthRouter({ secret, production, appUrl, publicAccount, to
         fail('Enter a valid email address.');
       }
 
-      const genericResponse = {
-        success: true,
-        message: 'If an account matches that email address, password reset instructions have been sent.'
-      };
-
       const account = await findAccount('email', email);
       if (!account) {
-        return res.json(genericResponse);
+        fail('No account found with this email address. Please check your email or create an account.', 404);
       }
 
       // Generate single-use reset token and 6-digit recovery code
