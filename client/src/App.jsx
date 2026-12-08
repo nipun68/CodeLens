@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useState, useRef } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState, useRef } from 'react';
 import {
   Code2, Flame, UserRound, Terminal, Target, Crown, Moon, Sun, CircleHelp,
   Menu, ChevronDown, PanelLeftClose, PanelLeftOpen, ArrowUpRight, X,
   CheckCircle2, AlertCircle, LogOut, Search, Mail, Sparkles, ArrowRight,
   Command, ShieldCheck, LayoutGrid, Binary, Settings, KeyRound, Shield, Lock, RotateCcw,
-  Upload, Camera, Trash2, Check, Bot, Briefcase
+  Upload, Camera, Trash2, Check, Bot, Briefcase, MessagesSquare
 } from 'lucide-react';
 import { api } from './api.js';
 import { Avatar, Brand, Button, Field, Modal, ProgressBar, GoogleIcon, GithubIcon, LinkedinIcon } from './components.jsx';
@@ -28,11 +28,14 @@ import PasswordInput from './components/PasswordInput.jsx';
 import PasswordStrengthMeter from './components/PasswordStrengthMeter.jsx';
 import XyzHelpWidget from './components/XyzHelpWidget.jsx';
 
+const InterviewStudio = lazy(() => import('./pages/InterviewStudio.jsx'));
+
 const navigation = [
   { id: 'workspace', label: 'Workspace', icon: Code2, group: 'navigate' },
   { id: 'templates', label: 'Templates', icon: LayoutGrid, group: 'navigate' },
   { id: 'algorithms', label: 'Algorithms', icon: Binary, group: 'navigate' },
   { id: 'mentor', label: 'AI Mentor', icon: Bot, group: 'navigate' },
+  { id: 'interviewer', label: 'Interview Studio', icon: MessagesSquare, group: 'navigate' },
   { id: 'career', label: 'Career Goals', icon: Briefcase, group: 'navigate' },
   { id: 'checkin', label: 'Daily check-in', icon: Flame, group: 'navigate' },
   { id: 'progress', label: 'My progress', icon: UserRound, group: 'navigate' },
@@ -580,6 +583,9 @@ export default function App() {
           {page === 'roadmap' && <Roadmap {...common} />}
           {page === 'mentor' && <AiMentor {...common} initialCode={studioCode || ''} initialLanguage={studioLanguage || 'javascript'} />}
           {page === 'career' && <CareerGoal {...common} />}
+          {page === 'interviewer' && <Suspense fallback={<p role="status">Opening Interview Studio…</p>}>
+            <InterviewStudio key={account.id} account={account} navigate={navigate} />
+          </Suspense>}
           {page === 'subscription' && <Subscription {...common} refresh={refresh} />}
           {page === 'payment-result' && <PaymentResult {...common} refresh={refresh} />}
 
