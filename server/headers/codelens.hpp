@@ -199,11 +199,13 @@ private:
 
 public:
     explicit stack(const std::string& id = "s", int line = 1) : _id(id) {
+        TraceEmitter::instance().trackHeap(_id, "std::vector(stack)", reinterpret_cast<uintptr_t>(this), 0, sizeof(_data));
         TraceEmitter::instance().emitEvent(line, "init", _id, "stack", "init", "", "[]", "Initialized empty stack " + _id);
     }
 
     void push(const T& val, int line = 1) {
         _data.push_back(val);
+        TraceEmitter::instance().trackHeap(_id, "std::vector(stack)", reinterpret_cast<uintptr_t>(this), _data.size(), sizeof(_data) + _data.capacity() * sizeof(T));
         std::string valStr = toJsonValue(val);
         TraceEmitter::instance().emitEvent(line, "operation", _id, "stack", "push", valStr, serializeSnapshot(),
             _id + ".push(" + valStr + ") -> top is now " + valStr);
@@ -213,6 +215,7 @@ public:
         if (_data.empty()) return;
         T popped = _data.back();
         _data.pop_back();
+        TraceEmitter::instance().trackHeap(_id, "std::vector(stack)", reinterpret_cast<uintptr_t>(this), _data.size(), sizeof(_data) + _data.capacity() * sizeof(T));
         std::string valStr = toJsonValue(popped);
         TraceEmitter::instance().emitEvent(line, "operation", _id, "stack", "pop", valStr, serializeSnapshot(),
             _id + ".pop() popped " + valStr + " from top");
@@ -253,16 +256,22 @@ private:
 
 public:
     explicit vector(const std::string& id = "vec", int line = 1) : _id(id) {
+        uintptr_t ptr = _data.data() ? reinterpret_cast<uintptr_t>(_data.data()) : reinterpret_cast<uintptr_t>(this);
+        TraceEmitter::instance().trackHeap(_id, "std::vector", ptr, 0, sizeof(_data));
         TraceEmitter::instance().emitEvent(line, "init", _id, "vector", "init", "", "[]", "Initialized empty vector " + _id);
     }
 
     vector(std::initializer_list<T> list, const std::string& id = "vec", int line = 1) : _data(list), _id(id) {
+        uintptr_t ptr = _data.data() ? reinterpret_cast<uintptr_t>(_data.data()) : reinterpret_cast<uintptr_t>(this);
+        TraceEmitter::instance().trackHeap(_id, "std::vector", ptr, _data.size(), sizeof(_data) + _data.capacity() * sizeof(T));
         TraceEmitter::instance().emitEvent(line, "init", _id, "vector", "init", "", serializeSnapshot(),
             "Initialized vector " + _id + " with " + std::to_string(_data.size()) + " elements");
     }
 
     void push_back(const T& val, int line = 1) {
         _data.push_back(val);
+        uintptr_t ptr = _data.data() ? reinterpret_cast<uintptr_t>(_data.data()) : reinterpret_cast<uintptr_t>(this);
+        TraceEmitter::instance().trackHeap(_id, "std::vector", ptr, _data.size(), sizeof(_data) + _data.capacity() * sizeof(T));
         std::string valStr = toJsonValue(val);
         TraceEmitter::instance().emitEvent(line, "operation", _id, "vector", "push", valStr, serializeSnapshot(),
             _id + ".push_back(" + valStr + ") -> index " + std::to_string(_data.size() - 1));
@@ -272,6 +281,8 @@ public:
         if (_data.empty()) return;
         T popped = _data.back();
         _data.pop_back();
+        uintptr_t ptr = _data.data() ? reinterpret_cast<uintptr_t>(_data.data()) : reinterpret_cast<uintptr_t>(this);
+        TraceEmitter::instance().trackHeap(_id, "std::vector", ptr, _data.size(), sizeof(_data) + _data.capacity() * sizeof(T));
         std::string valStr = toJsonValue(popped);
         TraceEmitter::instance().emitEvent(line, "operation", _id, "vector", "pop", valStr, serializeSnapshot(),
             _id + ".pop_back() removed " + valStr);
