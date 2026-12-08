@@ -663,7 +663,7 @@ export async function executeWithJudge0({
 
   // Consistent execution-state model
   let executionStage = 'completed';
-  if (statusId === 5 || result.status?.description === 'Time Limit Exceeded') {
+  if (isTimeLimitExceeded) {
     executionStage = 'timed_out';
   } else if (isCompileFailure) {
     executionStage = 'compile_failed';
@@ -671,10 +671,14 @@ export async function executeWithJudge0({
     executionStage = 'runtime_failed';
   }
 
+  const normalizedStatus = isCompileFailure
+    ? (isPythonSyntax ? 'Syntax Error' : 'Compilation Error')
+    : isTimeLimitExceeded
+      ? 'Time Limit Exceeded'
+      : (exitCode === 0 && !compileOutput ? 'Accepted' : (result.status?.description || 'Execution Failed'));
+
   return {
-    status: isCompileFailure
-      ? (isPythonSyntax ? 'Syntax Error' : 'Compilation Error')
-      : (exitCode === 0 && !compileOutput ? 'Accepted' : 'Execution Failed'),
+    status: normalizedStatus,
     statusId,
     executionStage,
     compilationStatus,
@@ -691,8 +695,8 @@ export async function executeWithJudge0({
     memory: result.memory ?? null,
     trace: finalTrace,
     hasTrace: finalHasTrace,
-    timedOut: statusId === 5,
-    errorCategory,
+    timedOut: isTimeLimitExceeded,
+    errorCategory: isMemoryLimitSignal ? 'limit_exceeded' : errorCategory,
     diagnostic
   };
 }
