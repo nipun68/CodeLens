@@ -533,3 +533,270 @@ export async function verifyRazorpayCheckoutPayment({
         failureReason: 'Order expired due to plan pricing update'
       });
       throw Object.assign(new Error('Plan pricing has changed since this order was created. Please start a fresh checkout.'), {
+        status: 409,
+        code: 'STALE_ORDER_PRICING',
+        expose: true
+      });
+    }
+
+    if (
+      freshOrder.expiresAt &&
+      new Date(freshOrder.expiresAt).getTime() <= Date.now() &&
+      [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PROCESSING].includes(freshOrder.status)
+    ) {
+      await saasStore.updateSubscriptionOrder(freshOrder.orderId, {
+        status: PAYMENT_STATUS.EXPIRED,
+        failureReason: 'Checkout session expired prior to verification'
+      });
+      throw Object.assign(new Error('Checkout order has expired.'), {
+        status: 409,
+        code: 'CHECKOUT_EXPIRED',
+        expose: true
+      });
+    }
+
+    assertValidPaymentTransition(freshOrder.status, PAYMENT_STATUS.SUCCESS);
+
+    const tx = await saasStore.getTransactionByOrder(freshOrder.orderId);
+    const activation = await activateVerifiedPaymentForOrder({
+      order: freshOrder,
+      tx,
+      paymentCheck,
+      signatureVerified: true,
+      env,
+      emailTransportOverride,
+      reason: 'Verified Razorpay checkout signature & gateway capture'
+    });
+
+    return {
+      verified: true,
+      duplicate: Boolean(activation.duplicate),
+      order: activation.order,
+      transaction: activation.transaction,
+      invoice: activation.invoice,
+      account: activation.account
+    };
+  });
+}
+
+/**
+ * Authoritative Razorpay Webhook Handler
+ * Processes raw bytes, verifies `x-razorpay-signature` via timing-safe HMAC-SHA256,
+ * deduplicates events, validates payment amount/currency, and transitions order atomically.
+ */
+export async function processRazorpayWebhook({
+  rawBody,
+  headers,
+  env = process.env,
+  sdkClient = null,
+  emailTransportOverride = null
+}) {
+  assertRazorpayConfig(env, { requireWebhookSecret: true });
+  const provider = createRazorpayProvider(env, sdkClient);
+  const verified = provider.verifyWebhook({ rawBody, headers });
+  const { deliveryId, eventType, payloadHash, payload } = verified;
+
+  const paymentEntity = payload?.payload?.payment?.entity || null;
+  const orderEntity = payload?.payload?.order?.entity || null;
+  const refundEntity = payload?.payload?.refund?.entity || null;
+
+  const razorpayOrderId = paymentEntity?.order_id || orderEntity?.id || refundEntity?.order_id || null;
+  const razorpayPaymentId = paymentEntity?.id || refundEntity?.payment_id || null;
+  const internalOrderId = paymentEntity?.notes?.internalOrderId || orderEntity?.notes?.internalOrderId || null;
+
+  let order = null;
+  if (razorpayOrderId) order = await saasStore.findOrderByProviderSession(razorpayOrderId);
+  if (!order && internalOrderId) order = await saasStore.getSubscriptionOrder(internalOrderId);
+  if (!order && razorpayPaymentId) order = await saasStore.findOrderByRazorpayPaymentId(razorpayPaymentId);
+
+  const claim = await saasStore.claimWebhookDelivery({
+    provider: 'razorpay',
+    deliveryId,
+    eventType,
+    orderId: order?.orderId || internalOrderId || razorpayOrderId,
+    providerPaymentId: razorpayPaymentId,
+    signatureVerified: true,
+    payloadHash
+  });
+
+  if (!claim.claimed) {
+    return { received: true, duplicate: true, deliveryId, existingStatus: claim.existing?.status };
+  }
+
+  try {
+    if (!order) {
+      await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'REJECTED', error: 'Unknown Razorpay order' });
+      throw Object.assign(new Error(`Order not found for Razorpay webhook: ${razorpayOrderId || internalOrderId || 'unknown'}`), {
+        status: 404,
+        code: 'ORDER_NOT_FOUND'
+      });
+    }
+
+    if (order.provider !== 'razorpay') {
+      await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'REJECTED', error: 'Non-Razorpay order rejected' });
+      throw Object.assign(new Error('Webhook rejected for non-Razorpay order.'), {
+        status: 400,
+        code: 'UNSUPPORTED_ORDER_PROVIDER'
+      });
+    }
+
+    const tx = await saasStore.getTransactionByOrder(order.orderId);
+
+    if (eventType === 'payment.authorized') {
+      if (order.status === PAYMENT_STATUS.SUCCESS) {
+        await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'DUPLICATE' });
+        return { received: true, duplicate: true, orderId: order.orderId, status: order.status };
+      }
+      assertValidPaymentTransition(order.status, PAYMENT_STATUS.PROCESSING);
+      await saasStore.updateSubscriptionOrder(
+        order.orderId,
+        {
+          status: PAYMENT_STATUS.PROCESSING,
+          gatewayStatus: 'authorized',
+          razorpayPaymentId
+        },
+        null,
+        deliveryId
+      );
+      if (tx) {
+        await saasStore.updatePaymentTransaction(
+          tx.transactionId,
+          {
+            status: PAYMENT_STATUS.PROCESSING,
+            gatewayStatus: 'authorized',
+            razorpayOrderId: razorpayOrderId || order.razorpayOrderId,
+            razorpayPaymentId,
+            providerPaymentId: razorpayPaymentId
+          },
+          { status: PAYMENT_STATUS.PROCESSING, at: new Date().toISOString(), reason: 'Razorpay payment authorized (awaiting capture)' },
+          deliveryId
+        );
+      }
+      await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'PROCESSED' });
+      return { received: true, orderId: order.orderId, status: PAYMENT_STATUS.PROCESSING };
+    }
+
+    if (eventType === 'payment.captured' || eventType === 'order.paid') {
+      if (order.status === PAYMENT_STATUS.SUCCESS) {
+        await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'DUPLICATE' });
+        return { received: true, duplicate: true, orderId: order.orderId, status: order.status };
+      }
+
+      if (
+        order.expiresAt &&
+        new Date(order.expiresAt).getTime() <= Date.now() &&
+        [PAYMENT_STATUS.CREATED, PAYMENT_STATUS.PENDING, PAYMENT_STATUS.PROCESSING].includes(order.status)
+      ) {
+        await saasStore.updateSubscriptionOrder(order.orderId, {
+          status: PAYMENT_STATUS.EXPIRED,
+          failureReason: 'Checkout session expired prior to payment capture webhook'
+        });
+        await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'REJECTED', error: 'Checkout session expired' });
+        throw Object.assign(new Error('Checkout session has expired.'), {
+          status: 409,
+          code: 'CHECKOUT_EXPIRED',
+          expose: true
+        });
+      }
+
+      const effectivePaymentId = razorpayPaymentId || order.razorpayPaymentId;
+      const paymentCheck = await provider.verifyPayment({
+        order,
+        payload: {
+          razorpayOrderId: razorpayOrderId || order.razorpayOrderId,
+          razorpayPaymentId: effectivePaymentId,
+          gatewayPaymentEntity: paymentEntity || undefined
+        },
+        requireSignature: false
+      });
+
+      if (!paymentCheck.valid) {
+        await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'REJECTED', error: paymentCheck.reason });
+        throw Object.assign(new Error(`Webhook payment verification failed: ${paymentCheck.reason}`), {
+          status: 400,
+          code: 'PAYMENT_VALIDATION_FAILED'
+        });
+      }
+
+      assertValidPaymentTransition(order.status, PAYMENT_STATUS.SUCCESS);
+
+      const activation = await activateVerifiedPaymentForOrder({
+        order,
+        tx,
+        paymentCheck,
+        deliveryId,
+        env,
+        emailTransportOverride,
+        reason: `Verified Razorpay webhook (${eventType})`
+      });
+
+      await saasStore.markWebhookEvent('razorpay', deliveryId, {
+        status: activation.duplicate ? 'DUPLICATE' : 'PROCESSED'
+      });
+      return {
+        received: true,
+        duplicate: Boolean(activation.duplicate),
+        orderId: order.orderId,
+        status: PAYMENT_STATUS.SUCCESS,
+        invoiceNumber: activation.invoice?.invoiceNumber
+      };
+    }
+
+    if (eventType === 'payment.failed') {
+      if ([PAYMENT_STATUS.SUCCESS, PAYMENT_STATUS.FAILED, PAYMENT_STATUS.REFUNDED].includes(order.status)) {
+        await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'DUPLICATE' });
+        return { received: true, duplicate: true, orderId: order.orderId, status: order.status };
+      }
+      const failReason = paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at Razorpay';
+      assertValidPaymentTransition(order.status, PAYMENT_STATUS.FAILED);
+      await saasStore.updateSubscriptionOrder(
+        order.orderId,
+        {
+          status: PAYMENT_STATUS.FAILED,
+          gatewayStatus: 'failed',
+          razorpayPaymentId,
+          failureReason: failReason
+        },
+        null,
+        deliveryId
+      );
+      if (tx) {
+        await saasStore.updatePaymentTransaction(
+          tx.transactionId,
+          {
+            status: PAYMENT_STATUS.FAILED,
+            gatewayStatus: 'failed',
+            razorpayPaymentId,
+            providerPaymentId: razorpayPaymentId,
+            failureReason: failReason
+          },
+          { status: PAYMENT_STATUS.FAILED, at: new Date().toISOString(), reason: failReason },
+          deliveryId
+        );
+      }
+      await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'PROCESSED' });
+      return { received: true, orderId: order.orderId, status: PAYMENT_STATUS.FAILED };
+    }
+
+    if (eventType === 'refund.created') {
+      assertValidPaymentTransition(order.status, PAYMENT_STATUS.REFUND_PENDING);
+      await saasStore.updateSubscriptionOrder(
+        order.orderId,
+        { status: PAYMENT_STATUS.REFUND_PENDING, gatewayStatus: 'refund_created' },
+        null,
+        deliveryId
+      );
+      if (tx) {
+        await saasStore.updatePaymentTransaction(
+          tx.transactionId,
+          {
+            status: PAYMENT_STATUS.REFUND_PENDING,
+            gatewayStatus: 'refund_created',
+            razorpayRefundId: refundEntity?.id || null
+          },
+          { status: PAYMENT_STATUS.REFUND_PENDING, at: new Date().toISOString(), reason: 'Refund initiated via Razorpay' },
+          deliveryId
+        );
+      }
+      await saasStore.markWebhookEvent('razorpay', deliveryId, { status: 'PROCESSED' });
+      return { received: true, orderId: order.orderId, status: PAYMENT_STATUS.REFUND_PENDING };
