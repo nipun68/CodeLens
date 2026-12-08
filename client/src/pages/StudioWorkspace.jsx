@@ -1165,8 +1165,19 @@ export default function StudioWorkspace({
               )}
             </div>
 
-            {/* Action Group: Reset (secondary), Save (secondary), Run (primary) */}
+            {/* Action Group: AI Assist, Reset, Save, Run, Trace */}
             <div className="studio-toolbar-actions">
+              <button
+                type="button"
+                className={`ide-btn ide-btn-secondary ${activeTab === 'AI Assist' ? 'is-active' : ''}`}
+                onClick={() => setActiveTab('AI Assist')}
+                title="AI Code Explanation, Bug Finder & Pro Optimization"
+                aria-label="Open AI Assist"
+              >
+                <Sparkles size={14} className="text-lime" />
+                <span className="btn-label">AI Assist</span>
+              </button>
+
               <button
                 type="button"
                 className="ide-btn ide-btn-secondary ide-reset-btn"
@@ -1369,15 +1380,6 @@ export default function StudioWorkspace({
                 {hasExecuted && activeLine !== null
                   ? (currentStep?.eventType === 'end' || currentStep?.type === 'end' ? 'END' : `Line ${activeLine} • ${(currentStep?.eventType || currentStep?.type || 'STEP').toUpperCase()}`)
                   : 'Line —'}
-              </span>
-              <span className="trace-status-pill" title="Execution Tracing Mode">
-                {hasExecuted
-                  ? (language === 'javascript'
-                      ? 'AST Stepping (JS)'
-                      : (trace.steps?.length > 1 && trace.steps.some(s => s.dataStructureType)
-                          ? `Instrumented Containers (${LANGUAGE_LABELS[language]})`
-                          : `Runtime Execution (${LANGUAGE_LABELS[language]})`))
-                  : `Ready (${LANGUAGE_LABELS[language]})`}
               </span>
               {hasExecuted && activeLine !== null && breakpoints.has(activeLine) && (
                 <span className="step-breakpoint-badge" title={`Execution is currently stopped at line ${activeLine} breakpoint`}>
@@ -2412,6 +2414,7 @@ export default function StudioWorkspace({
               'Output',
               'Variables',
               'Call Stack',
+              'Memory',
               'Complexity',
               'Quality',
               'Algorithm'
