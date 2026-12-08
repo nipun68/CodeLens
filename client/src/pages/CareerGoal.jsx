@@ -140,3 +140,145 @@ export default function CareerGoal({ account, notify, navigate }) {
                 <input
                   value={customTitle}
                   onChange={e => setCustomTitle(e.target.value)}
+                  placeholder="e.g., Distributed Systems Engineer"
+                  maxLength={80}
+                  required
+                />
+              </label>
+            )}
+
+            <label className="field">
+              <span>Current level</span>
+              <select value={level} onChange={e => setLevel(e.target.value)}>
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+                <option value="advanced">Advanced</option>
+              </select>
+            </label>
+
+            <Button type="submit" busy={saving}>Update roadmap</Button>
+          </form>
+
+          <div className="career-progress-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong>{goal?.roleTitle}</strong>
+              <span>{progressPct}%</span>
+            </div>
+            <ProgressBar value={progressPct} />
+            <p className="muted" style={{ fontSize: '0.86rem', marginTop: 8 }}>{goal?.roleSummary}</p>
+          </div>
+        </section>
+
+        <section className="card career-card">
+          <div className="card-heading">
+            <span className="eyebrow">SKILL ASSESSMENT &amp; WEAK TOPICS</span>
+            <Target size={18} />
+          </div>
+          <form onSubmit={handleAssessment} className="career-assess-list">
+            {ASSESSMENT_TOPICS.map(topic => (
+              <div key={topic} className="career-assess-row">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+                  <span>{topic}</span>
+                  <strong>{scores[topic] ?? 50}%</strong>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={scores[topic] ?? 50}
+                  onChange={e => setScores(prev => ({ ...prev, [topic]: Number(e.target.value) }))}
+                  aria-label={`${topic} confidence score`}
+                />
+              </div>
+            ))}
+            <Button type="submit" variant="secondary" busy={saving}>Save assessment</Button>
+          </form>
+
+          {Array.isArray(goal?.weakTopics) && goal.weakTopics.length > 0 && (
+            <div className="career-weak-box">
+              <strong>Focus areas (&lt;60%):</strong>
+              <div className="career-tags">
+                {goal.weakTopics.map(wt => <span key={wt} className="career-tag weak">{wt}</span>)}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="career-grid" style={{ marginTop: 20 }}>
+        <section className="card career-card">
+          <div className="card-heading">
+            <span className="eyebrow">TOPIC ROADMAP</span>
+            <span>{completedMods}/{totalMods}</span>
+          </div>
+          <div className="career-checklist">
+            {(goal?.roadmapModules || []).map(mod => (
+              <button key={mod.id} type="button" className={`career-check-row ${mod.completed ? 'done' : ''}`} onClick={() => handleToggle(mod.id, 'module')}>
+                {mod.completed ? <CheckCircle2 size={17} /> : <Circle size={17} />}
+                <span>{mod.title}</span>
+                <small>{mod.recommendedDifficulty}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="card career-card">
+          <div className="card-heading">
+            <span className="eyebrow">WEEKLY LEARNING OBJECTIVES</span>
+            <Layers size={18} />
+          </div>
+          <div className="career-checklist">
+            {(goal?.weeklyObjectives || []).map(obj => (
+              <button key={obj.id} type="button" className={`career-check-row ${obj.completed ? 'done' : ''}`} onClick={() => handleToggle(obj.id, 'weekly')}>
+                {obj.completed ? <CheckCircle2 size={17} /> : <Circle size={17} />}
+                <span>{obj.title}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="career-subblock">
+            <span className="eyebrow">DSA PREPARATION FOCUS</span>
+            <div className="career-tags">
+              {(goal?.dsaFocus || []).map(d => <span key={d} className="career-tag">{d}</span>)}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div className="career-grid" style={{ marginTop: 20 }}>
+        <section className="card career-card">
+          <div className="card-heading">
+            <span className="eyebrow">INTERVIEW PREPARATION</span>
+            {!isPro && <span className="button-pro">PRO</span>}
+          </div>
+          <ul className="career-questions">
+            {(goal?.interviewQuestions || []).map(q => <li key={q}>{q}</li>)}
+          </ul>
+          {!isPro && (
+            <div className="career-pro-nudge">
+              <LockKeyhole size={15} />
+              <span>Unlock full interview question sets, Company Goal Mode, and personalized AI Mentor drills with Pro.</span>
+              <Button variant="secondary" icon={ArrowRight} onClick={() => navigate('subscription')}>Explore Pro</Button>
+            </div>
+          )}
+        </section>
+
+        <section className="card career-card">
+          <div className="card-heading">
+            <span className="eyebrow">PROJECT RECOMMENDATIONS</span>
+          </div>
+          <div className="career-projects">
+            {(goal?.projectRecommendations || []).map(p => (
+              <div key={p.title} className="career-project-item">
+                <h4>{p.title}</h4>
+                <span className="career-tag">{p.stack}</span>
+                <p className="muted">{p.outcome}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
