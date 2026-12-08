@@ -2,18 +2,35 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 
 const production = process.env.NODE_ENV === 'production';
-const appUrl = process.env.APP_URL || 'http://localhost:5173';
+const defaultFrontendUrl = process.env.FRONTEND_URL || process.env.APP_URL || (!production ? 'http://localhost:5173' : '');
+
+function getAllowedOrigins() {
+  const raw = process.env.ALLOWED_ORIGIN || defaultFrontendUrl;
+  return String(raw || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(orig => {
+      try {
+        return new URL(orig).origin;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
 
 export const helmetMiddleware = helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
       workerSrc: ["'self'", 'blob:'],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
       imgSrc: ["'self'", 'https:', 'data:'],
-      connectSrc: ["'self'"]
+      frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
+      connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com']
     }
   },
   crossOriginEmbedderPolicy: false
@@ -21,19 +38,17 @@ export const helmetMiddleware = helmet({
 
 export const corsSecurityMiddleware = (req, res, next) => {
   const origin = req.headers.origin;
-  const configuredOrigin = process.env.ALLOWED_ORIGIN || appUrl;
+  const allowedOrigins = getAllowedOrigins();
 
-  if (origin) {
-    let isAllowed = false;
+  const isOriginAllowed = (reqOrigin) => {
     try {
-      const parsedOrigin = new URL(origin).origin;
-      const parsedConfigured = new URL(configuredOrigin).origin;
-
-      if (parsedOrigin === parsedConfigured) {
-        isAllowed = true;
-      } else if (!production) {
-        const reqUrl = new URL(origin);
-        isAllowed = reqUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(reqUrl.hostname);
+      const parsedOrigin = new URL(reqOrigin).origin;
+      if (allowedOrigins.includes(parsedOrigin)) {
+        return true;
+      }
+      if (!production) {
+        const reqUrl = new URL(reqOrigin);
+        return reqUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(reqUrl.hostname);
       }
     } catch {
       isAllowed = false;
