@@ -16,11 +16,35 @@ services:
         generateValue: true
       - key: MONGODB_URI
         sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_URL
+        sync: false
       - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGIN
         sync: false
       - key: EMAIL_FROM
         value: codelens044@gmail.com
       - key: GMAIL_APP_PASSWORD
         sync: false
       - key: DEMO_BILLING
+        value: "false"
+      - key: BILLING_CURRENCY
+        value: INR
+      - key: PRO_MONTHLY_PRICE_INR
+        value: "199"
+      - key: PRO_MONTHLY_PRICE_MINOR
+        value: "19900"
+      - key: PRO_MAX_MONTHLY_PRICE_INR
+        value: "499"
+      - key: PRO_MAX_MONTHLY_PRICE_MINOR
+        value: "49900"
+      - key: RAZORPAY_ENABLED
         value: "true"
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
