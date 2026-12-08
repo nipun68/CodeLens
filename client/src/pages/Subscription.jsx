@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
-import { Crown, Sparkles, Check, ArrowRight, ShieldCheck, CreditCard, Zap, ChevronDown, Heart, FlaskConical, ExternalLink, RefreshCw, LockKeyhole } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Crown, Sparkles, Check, ArrowRight, ShieldCheck, CreditCard, Zap,
+  ChevronDown, Heart, FlaskConical, RefreshCw, LockKeyhole, Download, FileText, Mail, Eye
+} from 'lucide-react';
 import { api } from '../api.js';
 import { Button, CheckItem, Modal, PageHeading } from '../components.jsx';
+import AiUsageIndicator from '../components/AiUsageIndicator.jsx';
 
 const faqs = [
   ['What’s included in the free plan?', 'Your own workspace, 10 code reviews per UTC day, 5 saved snippets, daily check-ins, and the four built-in learning paths. No credit card needed.'],
