@@ -1,12 +1,24 @@
 import { Router } from 'express';
 import express from 'express';
 import {
+  getBillingPlans,
   handleWebhook,
+  createRazorpayOrderController,
+  verifyRazorpayPaymentController,
+  getRazorpayPaymentStatus,
   createCheckoutSession,
+  getOrderStatus,
+  cancelOrder,
+  getCurrentSubscription,
+  cancelPaidSubscription,
+  getInvoices,
+  getInvoiceDetail,
+  downloadInvoicePdf,
+  resendInvoice,
   createPortalSession,
   cancelDemoSubscription
 } from '../controllers/billingController.js';
-import { requireAuth } from '../middleware/authMiddleware.js';
+import { requireAuth, checkoutLimiter, webhookLimiter } from '../middleware/index.js';
 
 export const createBillingRouter = ({ stripe = null, demoBilling = true, appUrl = 'http://localhost:5173' }) => {
   const router = Router();
