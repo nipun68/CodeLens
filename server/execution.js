@@ -243,6 +243,10 @@ export function prepareSourceForExecution(source, language, mode = 'run') {
       const header = getPyHeader();
       // Replace import codelens statements or prepend
       const strippedSource = source.replace(/^\s*(?:import\s+codelens|from\s+codelens\s+import\s+.*)$/gm, '# [CodeLens Instrumentation Active]');
+      if (mode === 'trace') {
+        const lineOffset = header.split('\n').length + 1;
+        return `${header}\n_codelens_enable_auto_trace(${lineOffset}, 180)\n${strippedSource}`;
+      }
       return `${header}\n${strippedSource}`;
     }
   } else if (language === 'java') {
@@ -489,7 +493,7 @@ export async function executeWithJudge0({
   if (language === 'python') {
     const hasPyImport = /(?:import\s+codelens|from\s+codelens\s+import|CodeLensQueue|CodeLensStack|CodeLensList|CodeLensMap|CodeLensTreeNode|CodeLensGraph|CodeLensLinkedList|CodeLensHeap|CodeLensPriorityQueue)/.test(source);
     if (hasPyImport || mode === 'trace') {
-      headerLineOffset = getPyHeader().split('\n').length;
+      headerLineOffset = getPyHeader().split('\n').length + (mode === 'trace' ? 1 : 0);
     }
   } else if (language === 'java') {
     const usesJavaWrappers = /(?:CodeLensQueue|CodeLensStack|CodeLensList|CodeLensMap|CodeLensArray|CodeLensArrayList|CodeLensArrayDeque|CodeLensTraceEmitter|CodeLensTreeTracker|CodeLensGraphTracker|TreeNode|CodeLensPriorityQueue)/.test(source);
@@ -629,9 +633,32 @@ export async function executeWithJudge0({
   }
 
   // Parse structured diagnostic location
-  const diagnostic = parseExecutionDiagnostic(language, compileOutput, stderr, statusId, source, headerLineOffset);
+  let diagnostic = parseExecutionDiagnostic(language, compileOutput, stderr, statusId, source, headerLineOffset);
   if (isPythonSyntax && diagnostic && diagnostic.category !== 'syntax') {
     diagnostic.category = 'syntax';
+  }
+
+  const isTimeLimitExceeded = statusId === 5 || /time limit exceeded/i.test(result.status?.description || '');
+  const isMemoryLimitSignal = statusId === 9 || /memory limit|sigkill|out of memory|bad_alloc/i.test(`${result.status?.description || ''} ${stderr}`);
+
+  if (!diagnostic && isTimeLimitExceeded) {
+    diagnostic = {
+      category: 'timeout',
+      message: 'Time Limit Exceeded: program exceeded the 5s CPU / 8s wall execution budget.',
+      line: null,
+      column: null,
+      filename: language === 'java' ? 'Main.java' : (language === 'python' ? 'main.py' : 'main.cpp'),
+      excerpt: ''
+    };
+  } else if (!diagnostic && isMemoryLimitSignal) {
+    diagnostic = {
+      category: 'memory_limit',
+      message: 'Process terminated (possible memory limit 128 MB exceeded / SIGKILL).',
+      line: null,
+      column: null,
+      filename: language === 'java' ? 'Main.java' : (language === 'python' ? 'main.py' : 'main.cpp'),
+      excerpt: ''
+    };
   }
 
   // Consistent execution-state model
