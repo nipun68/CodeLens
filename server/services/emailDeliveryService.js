@@ -288,3 +288,148 @@ export async function sendInvoiceConfirmationEmail({
     transportOverride,
     env
   });
+}
+
+/**
+ * Explicitly resends an already-issued verified invoice PDF to the authenticated customer's email.
+ * Never generates a duplicate InvoiceRecord; applies cooldown protection against abuse.
+ */
+export async function resendInvoiceEmail({
+  invoiceNumber,
+  accountId,
+  cooldownMs = 15000,
+  transportOverride = null,
+  env = process.env
+}) {
+  const invoice = await getAuthorizedInvoice(invoiceNumber, accountId);
+
+  if (!ALLOWED_SEND_STATUSES.has(invoice.status)) {
+    throw Object.assign(new Error('Only verified paid or refunded invoices can be emailed.'), {
+      status: 400,
+      code: 'INVOICE_NOT_SENDABLE'
+    });
+  }
+
+  const account = await getAccount(accountId);
+  const recipient = account?.email || invoice.buyerSnapshot?.email;
+  if (!recipient) {
+    throw Object.assign(new Error('No registered email address is linked to this account.'), {
+      status: 400,
+      code: 'RECIPIENT_EMAIL_MISSING'
+    });
+  }
+
+  if (cooldownMs > 0) {
+    const recentLogs = await saasStore.listEmailDeliveryLogs({ accountId, limit: 20 });
+    const nowMs = Date.now();
+    const recentResend = recentLogs.find(l =>
+      l.templateType === 'invoice_resend' &&
+      l.relatedEntityId === invoice.invoiceNumber &&
+      l.createdAt &&
+      nowMs - new Date(l.createdAt).getTime() < cooldownMs
+    );
+    if (recentResend) {
+      const waitSec = Math.max(1, Math.ceil((cooldownMs - (nowMs - new Date(recentResend.createdAt).getTime())) / 1000));
+      throw Object.assign(new Error(`Please wait ${waitSec}s before resending this invoice again.`), {
+        status: 429,
+        code: 'RESEND_COOLDOWN'
+      });
+    }
+  }
+
+  const result = await dispatchAndRecordInvoiceEmail({
+    accountId,
+    recipient,
+    invoice,
+    pdfBuffer: null,
+    templateType: 'invoice_resend',
+    transportOverride,
+    env
+  });
+
+  return {
+    sent: result.sent,
+    invoiceNumber: invoice.invoiceNumber,
+    recipient,
+    deliveryStatus: result.sent ? 'sent' : 'retrying',
+    emailSentAt: result.emailSentAt || null,
+    mode: result.mode || result.log?.mode || null,
+    error: result.error || null,
+    log: result.log
+  };
+}
+
+export async function retryPendingInvoiceEmails({ transportOverride = null, env = process.env } = {}) {
+  const retryable = await saasStore.listRetryableEmailLogs(new Date());
+  const billingCfg = getBillingConfig(env);
+  const results = [];
+
+  for (const log of retryable) {
+    const invoiceNumber = log.payloadMeta?.invoiceNumber || log.relatedEntityId;
+    const invoice = invoiceNumber ? await saasStore.getInvoiceByNumber(invoiceNumber) : null;
+    if (!invoice || !ALLOWED_SEND_STATUSES.has(invoice.status)) {
+      await saasStore.updateEmailDeliveryLog(log.logId, { status: 'failed', lastError: 'Invoice record missing or invalid status' });
+      results.push({ logId: log.logId, status: 'failed' });
+      continue;
+    }
+
+    const nextAttempt = (log.attempts || 0) + 1;
+    try {
+      const { subject, html, text } = buildInvoiceEmailContent({
+        invoice,
+        appUrl: billingCfg.appUrl,
+        websiteUrl: billingCfg.invoice.websiteUrl,
+        supportEmail: billingCfg.invoice.supportEmail,
+        production: billingCfg.production
+      });
+      const pdfData = await loadOrRenderInvoicePdf(invoice, billingCfg.invoice.storageDir);
+      const res = await attemptSend({
+        recipient: log.recipient,
+        subject,
+        html,
+        text,
+        attachments: [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfData, contentType: 'application/pdf' }],
+        transportOverride
+      });
+      const sentAt = new Date();
+      await saasStore.updateEmailDeliveryLog(log.logId, {
+        status: 'sent',
+        attempts: nextAttempt,
+        messageId: res.messageId,
+        mode: res.mode,
+        lastError: null,
+        nextRetryAt: null
+      });
+      await saasStore.updateInvoiceEmailStatus(invoice.invoiceNumber, {
+        emailDeliveryStatus: 'sent',
+        emailSentAt: sentAt,
+        lastEmailError: null
+      });
+      results.push({ logId: log.logId, status: 'sent', attempt: nextAttempt });
+    } catch (err) {
+      const exhausted = nextAttempt >= (log.maxAttempts || 4);
+      const delay = RETRY_DELAYS_MS[Math.min(nextAttempt - 1, RETRY_DELAYS_MS.length - 1)];
+      const status = exhausted ? 'failed' : 'retrying';
+      await saasStore.updateEmailDeliveryLog(log.logId, {
+        status,
+        attempts: nextAttempt,
+        lastError: err.message,
+        nextRetryAt: exhausted ? null : new Date(Date.now() + delay)
+      });
+      await saasStore.updateInvoiceEmailStatus(invoice.invoiceNumber, {
+        emailDeliveryStatus: status,
+        lastEmailError: err.message
+      });
+      results.push({ logId: log.logId, status, attempt: nextAttempt });
+    }
+  }
+
+  return results;
+}
+
+export default {
+  buildInvoiceEmailContent,
+  sendInvoiceConfirmationEmail,
+  resendInvoiceEmail,
+  retryPendingInvoiceEmails
+};
