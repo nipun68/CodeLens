@@ -17,13 +17,51 @@ namespace codelens {
 class TraceEmitter {
 private:
     int currentStep = 0;
+    std::vector<std::string> callStack{"main()"};
+    struct HeapEntry {
+        std::string id;
+        std::string type;
+        uintptr_t addr;
+        size_t elements;
+        size_t bytes;
+        bool freed;
+    };
+    std::vector<HeapEntry> heapRegistry;
 
     TraceEmitter() = default;
+
+    static std::string hexAddr(uintptr_t ptr) {
+        std::ostringstream ss;
+        ss << "0x" << std::hex << ptr;
+        return ss.str();
+    }
 
 public:
     static TraceEmitter& instance() {
         static TraceEmitter inst;
         return inst;
+    }
+
+    void pushFrame(const std::string& label) {
+        callStack.push_back(label);
+    }
+
+    void popFrame() {
+        if (callStack.size() > 1) callStack.pop_back();
+    }
+
+    void trackHeap(const std::string& id, const std::string& type, uintptr_t addr, size_t elements, size_t bytes, bool freed = false) {
+        for (auto& e : heapRegistry) {
+            if (e.id == id) {
+                e.type = type;
+                e.addr = addr;
+                e.elements = elements;
+                e.bytes = bytes;
+                e.freed = freed;
+                return;
+            }
+        }
+        heapRegistry.push_back({id, type, addr, elements, bytes, freed});
     }
 
     void emitEvent(int line,
@@ -45,7 +83,20 @@ public:
             std::cout << ",\"val\":" << valJson;
         }
         std::cout << ",\"snapshot\":" << snapshotJson
-                  << ",\"desc\":\"" << desc << "\"}\n";
+                  << ",\"desc\":\"" << desc << "\""
+                  << ",\"callStack\":[";
+        for (size_t i = 0; i < callStack.size(); ++i) {
+            if (i > 0) std::cout << ",";
+            std::cout << "\"" << callStack[i] << "\"";
+        }
+        std::cout << "],\"memory\":{\"model\":\"cpp_stack_heap_uintptr\",\"accuracy\":\"cpp_runtime_address\",\"heapObjects\":[";
+        for (size_t i = 0; i < heapRegistry.size(); ++i) {
+            if (i > 0) std::cout << ",";
+            const auto& h = heapRegistry[i];
+            std::cout << "{\"id\":\"" << hexAddr(h.addr) << "\",\"label\":\"" << h.id << "\",\"type\":\"" << h.type
+                      << "\",\"size\":" << h.elements << ",\"bytes\":" << h.bytes << ",\"freed\":" << (h.freed ? "true" : "false") << "}";
+        }
+        std::cout << "]}}\n";
         std::cout.flush();
     }
 };
@@ -87,11 +138,13 @@ private:
 
 public:
     explicit queue(const std::string& id = "q", int line = 1) : _id(id) {
+        TraceEmitter::instance().trackHeap(_id, "std::deque", reinterpret_cast<uintptr_t>(this), 0, sizeof(_data));
         TraceEmitter::instance().emitEvent(line, "init", _id, "queue", "init", "", "[]", "Initialized empty queue " + _id);
     }
 
     void push(const T& val, int line = 1) {
         _data.push_back(val);
+        TraceEmitter::instance().trackHeap(_id, "std::deque", reinterpret_cast<uintptr_t>(this), _data.size(), sizeof(_data) + _data.size() * sizeof(T));
         std::string valStr = toJsonValue(val);
         TraceEmitter::instance().emitEvent(line, "operation", _id, "queue", "push", valStr, serializeSnapshot(),
             _id + ".push(" + valStr + ") -> front is " + toJsonValue(_data.front()));
@@ -101,6 +154,7 @@ public:
         if (_data.empty()) return;
         T popped = _data.front();
         _data.pop_front();
+        TraceEmitter::instance().trackHeap(_id, "std::deque", reinterpret_cast<uintptr_t>(this), _data.size(), sizeof(_data) + _data.size() * sizeof(T));
         std::string valStr = toJsonValue(popped);
         TraceEmitter::instance().emitEvent(line, "operation", _id, "queue", "pop", valStr, serializeSnapshot(),
             _id + ".pop() removed " + valStr + " from front");
