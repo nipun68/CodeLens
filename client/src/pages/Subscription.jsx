@@ -672,4 +672,5 @@ export default function Subscription({ account, setAccount, mutate, notify, setM
     </>
   );
 }
+
 function CodeIcon() { return <Zap size={25} />; }
