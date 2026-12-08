@@ -394,3 +394,201 @@ test('Razorpay SDK Billing Service: Order Creation, Signature Verify, Upgrades, 
       currency: 'INR',
       status: 'authorized', // authorized payment gets captured cleanly by verify!
       method: 'card'
+    };
+    const sig = signRazorpayCheckout(maxOrdRes.order.razorpayOrderId, maxPayId, testEnv.RAZORPAY_KEY_SECRET);
+
+    const verified = await verifyRazorpayCheckoutPayment({
+      accountId: alice._id,
+      orderId: maxOrdRes.order.orderId,
+      razorpayOrderId: maxOrdRes.order.razorpayOrderId,
+      razorpayPaymentId: maxPayId,
+      razorpaySignature: sig,
+      env: testEnv,
+      sdkClient
+    });
+    assert.equal(verified.order.status, 'SUCCESS');
+    assert.equal(paymentsDb[maxPayId].status, 'captured');
+
+    const entMax = await buildEntitlementSummary(alice._id);
+    assert.equal(entMax.plan, 'pro_max');
+    assert.equal(entMax.features.aiMultipleOptimizationStrategies, true);
+    assert.equal(entMax.features.priorityAiProcessing, true);
+    assert.equal(entMax.aiQuota.shared.limit, 1000);
+  });
+
+  await t.test('Historical PayPort records stay readable as legacy records and never verify as Razorpay', async () => {
+    const legacyOrd = await saasStore.createSubscriptionOrder({
+      orderId: 'CL-ORD-LEGACY-PP-1',
+      accountId: bob._id,
+      planId: 'pro_monthly',
+      tier: 'pro',
+      interval: 'monthly',
+      amountMinor: 49900,
+      currency: 'INR',
+      provider: 'payport',
+      providerSessionId: 'pp_legacy_sess_1',
+      status: 'SUCCESS'
+    });
+    const fetched = await getAuthorizedOrder(legacyOrd.orderId, bob._id);
+    assert.equal(fetched.order.provider, 'payport');
+    assert.equal(fetched.order.status, 'SUCCESS');
+
+    await assert.rejects(
+      () => verifyRazorpayCheckoutPayment({
+        accountId: bob._id,
+        orderId: legacyOrd.orderId,
+        razorpayOrderId: 'pp_legacy_sess_1',
+        razorpayPaymentId: 'pay_any',
+        razorpaySignature: 'sig_any',
+        env: testEnv,
+        sdkClient
+      }),
+      err => err.status === 400 && err.code === 'UNSUPPORTED_ORDER_PROVIDER'
+    );
+  });
+});
+
+test('Razorpay HTTP Endpoints, Webhook Signature/Idempotency, Config Validation & Legacy PayPort Removal', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'codelens-rzp-http-'));
+  const reservation = net.createServer();
+  await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+  const port = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+
+  const webhookSecret = 'rzp_http_test_webhook_secret_32_chars';
+  const keySecret = 'rzp_http_test_key_secret_32_chars';
+  let server;
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    MONGODB_URI: '',
+    DATA_FILE: path.join(dir, 'state.json'),
+    INVOICE_STORAGE_DIR: path.join(dir, 'invoices'),
+    JWT_SECRET: 'test-jwt-secret-for-razorpay-http-tests-1234',
+    NODE_ENV: 'test',
+    APP_URL: `http://localhost:${port}`,
+    FRONTEND_URL: `http://localhost:${port}`,
+    BACKEND_URL: `http://localhost:${port}`,
+    RAZORPAY_ENABLED: 'true',
+    RAZORPAY_KEY_ID: 'rzp_test_HttpSuite01',
+    RAZORPAY_KEY_SECRET: keySecret,
+    RAZORPAY_WEBHOOK_SECRET: webhookSecret,
+    BILLING_CURRENCY: 'INR',
+    PRO_MONTHLY_PRICE_INR: '199',
+    PRO_MONTHLY_PRICE_MINOR: '19900',
+    PRO_MAX_MONTHLY_PRICE_INR: '499',
+    PRO_MAX_MONTHLY_PRICE_MINOR: '49900',
+    DEMO_BILLING: 'false',
+    STRIPE_SECRET_KEY: '',
+    APPLICATIONINSIGHTS_ENABLED: 'false'
+  };
+
+  const start = () => new Promise((resolve, reject) => {
+    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    const timeout = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
+    server.stdout.on('data', d => {
+      log += d;
+      if (log.includes('DevPulse API:')) { clearTimeout(timeout); resolve(); }
+    });
+    server.stderr.on('data', d => { log += d; });
+    server.once('exit', code => { clearTimeout(timeout); reject(new Error(`Server exited ${code}: ${log}`)); });
+  });
+
+  const stop = () => new Promise(resolve => {
+    if (!server || server.exitCode !== null) return resolve();
+    server.once('exit', resolve);
+    server.kill();
+  });
+
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await start();
+
+  function createClient() {
+    let cookie = '';
+    return async (url, method = 'GET', body = undefined, extraHeaders = {}) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api${url}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Cookie: cookie, ...extraHeaders },
+        body: body === undefined ? undefined : (Buffer.isBuffer(body) ? body : JSON.stringify(body))
+      });
+      const setCookie = res.headers.get('set-cookie');
+      if (setCookie) cookie = setCookie.split(';')[0];
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json() : await res.text();
+      return { status: res.status, headers: res.headers, data };
+    };
+  }
+
+  const alice = createClient();
+  const bob = createClient();
+
+  await t.test('Removed PayPort routes return 404 and /api/health reports Razorpay cleanly', async () => {
+    const h = await alice('/health');
+    assert.equal(h.status, 200);
+    assert.equal(h.data.billing.razorpayEnabled, true);
+    assert.equal(h.data.billing.razorpayConfigured, true);
+    assert.equal(h.data.billing.razorpayMode, 'test');
+    assert.equal('payportEnabled' in h.data.billing, false);
+
+    assert.equal((await alice('/billing/payport/webhook', 'POST', {})).status, 404);
+    assert.equal((await alice('/billing/payport/sandbox-simulate', 'POST', {})).status, 404);
+    assert.equal((await alice('/v1/payments', 'POST', {})).status, 404);
+  });
+
+  await t.test('Unauthenticated users cannot access Razorpay payment endpoints', async () => {
+    assert.equal((await alice('/payments/create-order', 'POST', { planId: 'pro_monthly' })).status, 401);
+    assert.equal((await alice('/payments/verify', 'POST', {})).status, 401);
+    assert.equal((await alice('/payments/status/CL-ORD-NOPE')).status, 401);
+  });
+
+  await t.test('Catalog returns authoritative INR plans including Free, Pro, and Pro Max without secrets', async () => {
+    const plansRes = await alice('/billing/plans');
+    assert.equal(plansRes.status, 200);
+    assert.equal(plansRes.data.currency, 'INR');
+    assert.equal(plansRes.data.billingModes.razorpayEnabled, true);
+    assert.equal(plansRes.data.billingModes.razorpayMode, 'test');
+    const proM = plansRes.data.plans.find(p => p.planId === 'pro_monthly');
+    const maxM = plansRes.data.plans.find(p => p.planId === 'pro_max_monthly');
+    assert.equal(proM.amountInRupees, 199);
+    assert.equal(proM.amountInPaise, 19900);
+    assert.equal(proM.priceMinor, 19900);
+    assert.equal(maxM.amountInRupees, 499);
+    assert.equal(maxM.amountInPaise, 49900);
+    assert.equal(maxM.priceMinor, 49900);
+    assert.equal(JSON.stringify(plansRes.data).includes(keySecret), false);
+    assert.equal(JSON.stringify(plansRes.data).includes(webhookSecret), false);
+  });
+
+  await alice('/session');
+  await alice('/auth/register', 'POST', {
+    name: 'Alice Http',
+    email: 'alice-http-rzp@example.com',
+    password: 'StrongPassword123!'
+  });
+  await bob('/session');
+  await bob('/auth/register', 'POST', {
+    name: 'Bob Http',
+    email: 'bob-http-rzp@example.com',
+    password: 'StrongPassword123!'
+  });
+
+  await t.test('HTTP webhook verifies raw-body HMAC, blocks forged/tampered webhooks, handles authorized vs captured & refund', async () => {
+    // Seed a pending Razorpay order in store via stop/connect? Better: insert via seed helper OR test webhook rejection + seed via connectStore in same dir after restarting or reading? Wait: when server runs with DATA_FILE, writing from outside wouldn't reload memory. Instead test webhook rejection over HTTP directly AND verify config + full flow over billingService against separate dir OR use saasStore!
+    // 1. Missing signature header -> 400
+    const missingSig = await alice('/payments/webhook', 'POST', { event: 'payment.captured' });
+    assert.equal(missingSig.status, 400);
+    assert.equal(missingSig.data.code, 'INVALID_WEBHOOK_SIGNATURE');
+
+    // 2. Wrong signature -> 400
+    const badWh = signRazorpayWebhook({ event: 'payment.captured' }, 'wrong-webhook-secret');
+    const badRes = await alice('/payments/webhook', 'POST', badWh.rawBody, badWh.headers);
+    assert.equal(badRes.status, 400);
+    assert.equal(badRes.data.code, 'INVALID_WEBHOOK_SIGNATURE');
+
+    // 3. Verify guest/client cannot bypass /api/payments/verify with forged signature
+    const badVerify = await alice('/payments/verify', 'POST', {
