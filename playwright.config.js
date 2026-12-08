@@ -10,7 +10,13 @@ export default defineConfig({
   timeout: 60000,
   workers: 1,
   reporter: 'list',
-  use: { baseURL, channel: 'msedge', trace: 'retain-on-failure', screenshot: 'only-on-failure' },
+  use: {
+    baseURL,
+    channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge',
+    launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] },
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure'
+  },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1440, height: 1000 } } },
     { name: 'mobile', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },

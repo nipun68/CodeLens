@@ -24,6 +24,26 @@ const validEnv = {
   AI_MAX_RETRIES: '0'
 };
 
+test('Azure Responses: structured output and token accounting survive the API-mode translation', async () => {
+  let body;
+  const svc = new AIService({
+    env: { ...validEnv, FOUNDRY_PROJECT_ENDPOINT: 'https://example.openai.azure.com', FOUNDRY_API_MODE: 'azure-responses' },
+    fetchImpl: async (_url, init) => {
+      body = JSON.parse(init.body);
+      return Response.json({ output_text: '{"question":"How does it work?"}', usage: { input_tokens: 23, output_tokens: 12 } });
+    }
+  });
+  const schema = { type: 'object', properties: { question: { type: 'string' } }, required: ['question'], additionalProperties: false };
+  const result = await svc.generateResponse({
+    assistantType: 'interviewer',
+    messages: [{ role: 'user', content: 'Ask a question.' }],
+    responseFormat: { type: 'json_schema', json_schema: { name: 'question', strict: true, schema } }
+  });
+  assert.deepEqual(body.text.format, { type: 'json_schema', name: 'question', strict: true, schema });
+  assert.equal(result.usage.inputTokens, 23);
+  assert.equal(result.usage.outputTokens, 12);
+});
+
 test('Azure AI: valid Foundry configuration formats request and strips echoed secrets', async () => {
   let capturedUrl = '';
   let capturedBody = null;
