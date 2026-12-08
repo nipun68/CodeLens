@@ -2417,18 +2417,25 @@ export default function StudioWorkspace({
               'Memory',
               'Complexity',
               'Quality',
-              'Algorithm'
-            ].map(tab => (
-              <button
-                key={tab}
-                role="tab"
-                aria-selected={activeTab === tab}
-                className={`studio-tab-item ${activeTab === tab ? 'active' : ''}`}
-                onClick={() => setActiveTab(tab)}
-              >
-                {tab}
-              </button>
-            ))}
+              'Algorithm',
+              'AI Assist'
+            ].map(tab => {
+              const lockedBadge =
+                (tab === 'Call Stack' && !callStackUnlocked) ||
+                (tab === 'Memory' && !memoryUnlocked);
+              return (
+                <button
+                  key={tab}
+                  role="tab"
+                  aria-selected={activeTab === tab}
+                  className={`studio-tab-item ${activeTab === tab ? 'active' : ''}`}
+                  onClick={() => setActiveTab(tab)}
+                >
+                  <span>{tab}</span>
+                  {lockedBadge && <Lock size={11} style={{ marginLeft: 5, opacity: 0.78 }} aria-label="Pro feature" />}
+                </button>
+              );
+            })}
           </div>
 
           {/* Tab Content Panel */}
@@ -2812,50 +2819,37 @@ export default function StudioWorkspace({
               </div>
             )}
 
-            {/* 4. CALL STACK TAB */}
-            {activeTab === 'Call Stack' && (() => {
-              const rawFrames = reconstructed.callStack && reconstructed.callStack.length > 0
-                ? reconstructed.callStack
-                : (currentStep?.callStack && currentStep.callStack.length > 0 ? currentStep.callStack : []);
-              const frames = [...rawFrames].reverse();
-              return (
-                <div className="tab-pane stack-pane">
-                  <div className="pane-header">
-                    <h3>Call Stack Frames</h3>
-                    <span className="scope-tag">{hasExecuted ? `${frames.length} frame${frames.length > 1 ? 's' : ''}` : (executionStage === 'compile_failed' ? 'Compilation Failed' : 'Idle')}</span>
-                  </div>
-                  {executionStage === 'compile_failed' ? (
-                    <div className="tab-pane-empty compile-error-empty">
-                      <div className="empty-icon error-icon"><AlertCircle size={22} /></div>
-                      <h4>Call Stack Idle</h4>
-                      <p>Program failed to compile. No execution stack frames were allocated.</p>
-                    </div>
-                  ) : !hasExecuted || frames.length === 0 ? (
-                    <div className="tab-pane-empty">
-                      <div className="empty-icon"><Layers size={22} /></div>
-                      <h4>Call Stack Empty</h4>
-                      <p>No active stack frames. Program execution has not started.</p>
-                    </div>
-                  ) : (
-                    <div className="stack-frames-list">
-                      {frames.map((frame, idx) => {
-                        const isActive = idx === 0;
-                        return (
-                          <div key={idx} className={`stack-frame-card ${isActive ? 'active' : ''}`}>
-                            <div className="frame-icon"><Layers size={16} /></div>
-                            <div className="frame-info">
-                              <strong>{frame} {isActive ? (language === 'javascript' ? '[Active Context]' : `[${LANGUAGE_LABELS[language]} Frame]`) : ''}</strong>
-                              <span>{FILE_NAMES[language] || 'Main.java'}: {isActive ? (activeLine ? `Line ${activeLine}` : 'Active Line') : 'Caller Frame'}</span>
-                            </div>
-                            {isActive && <span className="frame-active-pill">ACTIVE</span>}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            {/* 4. CALL STACK TAB (PRO) */}
+            {activeTab === 'Call Stack' && (
+              <CallStackVisualizerView
+                hasExecuted={hasExecuted}
+                executionStage={executionStage}
+                isPro={callStackUnlocked}
+                frames={reconstructed.stackFrames || []}
+                rawFrames={reconstructed.callStack || currentStep?.callStack || []}
+                languageLabel={LANGUAGE_LABELS[language]}
+                fileName={FILE_NAMES[language] || 'main'}
+                activeLine={activeLine}
+                stackAccuracy={currentStep?.stackAccuracy}
+                onUpgrade={onUpgrade}
+              />
+            )}
+
+            {/* 4B. MEMORY ALLOCATION TAB (PRO) */}
+            {activeTab === 'Memory' && (
+              <MemoryVisualizerView
+                hasExecuted={hasExecuted}
+                executionStage={executionStage}
+                isPro={memoryUnlocked}
+                language={language}
+                languageLabel={LANGUAGE_LABELS[language]}
+                frames={reconstructed.stackFrames || []}
+                variables={reconstructed.variables || currentStep?.variables || {}}
+                dataStructures={reconstructed.dataStructures || {}}
+                memory={reconstructed.memory || currentStep?.memory || null}
+                onUpgrade={onUpgrade}
+              />
+            )}
 
             {/* 5. COMPLEXITY TAB */}
             {activeTab === 'Complexity' && (
@@ -3013,42 +3007,36 @@ export default function StudioWorkspace({
 
             {/* 7. ALGORITHM TAB */}
             {activeTab === 'Algorithm' && (
-              <div className="tab-pane algorithm-pane">
-                {!hasExecuted ? (
-                  <div className="tab-pane-empty">
-                    <div className="empty-icon"><BookOpen size={22} /></div>
-                    <h4>Algorithm Intelligence Idle</h4>
-                    <p>Click <strong>Run</strong> in the editor toolbar to classify algorithmic patterns, invariants, and step properties.</p>
-                  </div>
-                ) : (
-                  <div className="algorithm-card">
-                    <div className="algo-header">
-                      <BookOpen size={20} className="text-lime" />
-                      <div>
-                        <h3>{trace.algorithm || `${LANGUAGE_LABELS[language]} Program`}</h3>
-                        <p>{language === 'javascript' && /bubble/i.test(code) ? 'Foundational Comparison & Sorting Algorithm' : `${LANGUAGE_LABELS[language]} Runtime Program Intelligence`}</p>
-                      </div>
-                    </div>
+              <AlgorithmIntelligenceView
+                hasExecuted={hasExecuted}
+                languageLabel={LANGUAGE_LABELS[language]}
+                algo={algoIntelligence}
+                isPro={advancedAlgoUnlocked || isProTier}
+                onUpgrade={onUpgrade}
+              />
+            )}
 
-                    <p className="algo-body">
-                      {language === 'javascript' && /bubble/i.test(code)
-                        ? 'Bubble sort repeatedly steps through the input list element by element, comparing the current element with the one after it, swapping their values if needed. These passes through the list are repeated until no swaps had to be performed during the pass.'
-                        : (language === 'python'
-                            ? 'Python 3 data structures engine provides real-time observation of FIFO Queues, LIFO Stacks, Dictionaries, and Lists with reversible step snapshots.'
-                            : (language === 'java'
-                                ? 'Java OpenJDK execution engine observes standard library Collections, Queues, Stacks, and Maps with explicit state transitions.'
-                                : 'C++17 runtime tracing compiles STL containers and algorithmic operations with genuine snapshot reconstruction.'))}
-                    </p>
-
-                    <div className="algo-properties">
-                      <div><strong>Stability:</strong> {trace.stats?.stability || 'Stable'}</div>
-                      <div><strong>In-Place:</strong> {trace.stats?.inPlace ? 'Yes' : 'Auxiliary Memory'}</div>
-                      <div><strong>Best Case:</strong> {hasExecuted ? (trace.stats?.bestCase || trace.stats?.timeComplexity || 'O(n)') : 'O(n)'}</div>
-                      <div><strong>Worst Case:</strong> {hasExecuted ? (trace.stats?.worstCase || trace.stats?.spaceComplexity || 'O(n²)') : 'O(n²)'}</div>
-                    </div>
-                  </div>
-                )}
-              </div>
+            {/* 8. WORKSPACE AI INTELLIGENCE & OPTIMIZATION TAB */}
+            {activeTab === 'AI Assist' && (
+              <WorkspaceAiPanel
+                code={code}
+                language={language}
+                hasExecuted={hasExecuted}
+                executionResult={executionResult}
+                trace={trace}
+                entitlements={effectiveEntitlements}
+                onApplyCode={(nextCode) => {
+                  setCode(nextCode);
+                  setCodeCache(prev => ({ ...prev, [language]: nextCode }));
+                  sourceVersionRef.current++;
+                  setHasExecuted(false);
+                  setExecutionStage('idle');
+                }}
+                onRunCode={() => handleRun('run')}
+                onUpgrade={onUpgrade}
+                onQuotaRefresh={refreshEntitlements}
+                notify={notify}
+              />
             )}
           </div>
         </section>
