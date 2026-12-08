@@ -411,3 +411,141 @@ export function renderInvoicePdfBuffer(invoice) {
       const notesBoxH = Math.max(82, 34 + taxNoteH + termsH + 10);
 
       doc.roundedRect(notesX, summaryTop, notesW, notesBoxH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+      let ny = summaryTop + 9;
+      doc.fillColor(PALETTE.muted).font('Helvetica-Bold').fontSize(7.5)
+        .text('TAX & BILLING NOTES', notesX + 10, ny, { width: notesW - 20, lineBreak: false });
+      ny += 12;
+      doc.fillColor(PALETTE.slate).font('Helvetica-Bold').fontSize(7.8)
+        .text(taxNoteText, notesX + 10, ny, { width: notesW - 20 });
+      ny += taxNoteH + 5;
+      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(7.6)
+        .text(termsText, notesX + 10, ny, { width: notesW - 20 });
+
+      // Right Totals Panel
+      const totalsX = marginX + notesW + 18;
+      const totalsW = rightEdge - totalsX; // ~249pt
+      let ty = summaryTop + 2;
+
+      for (const row of totalRows) {
+        doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8.5)
+          .text(row.label, totalsX, ty, { width: 135, lineBreak: false });
+        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.5)
+          .text(row.value, rightEdge - 110, ty, { width: 110, align: 'right', lineBreak: false });
+        ty += 16;
+      }
+
+      ty += 4;
+      // Highlighted Grand Total bar
+      doc.roundedRect(totalsX, ty, totalsW, 26, 5).fill(PALETTE.navy);
+      doc.fillColor(PALETTE.white).font('Helvetica-Bold').fontSize(9.5)
+        .text(isCreditNote ? 'Credit Note Total' : 'Grand Total', totalsX + 10, ty + 7.5, { width: 120, lineBreak: false });
+      doc.text(formatPdfMoney(invoice.totalMinor, currency), rightEdge - 122, ty + 7.5, { width: 112, align: 'right', lineBreak: false });
+      ty += 30;
+
+      // Paid / Balance Due sub-bar
+      const isPaid = String(invoice.status || '').toUpperCase() === 'PAID';
+      const paidStripBg = isPaid ? PALETTE.accentSoft : PALETTE.surface;
+      const paidStripFg = isPaid ? PALETTE.accentText : PALETTE.slate;
+      const paidAmount = isPaid ? invoice.totalMinor : 0;
+      const balanceDue = isPaid ? 0 : (isCreditNote ? 0 : invoice.totalMinor);
+      doc.roundedRect(totalsX, ty, totalsW, 20, 4).fill(paidStripBg);
+      doc.fillColor(paidStripFg).font('Helvetica-Bold').fontSize(7.8)
+        .text(`Amount Paid: ${formatPdfMoney(paidAmount, currency)}`, totalsX + 8, ty + 6, { width: 125, lineBreak: false });
+      doc.text(`Balance Due: ${formatPdfMoney(balanceDue, currency)}`, rightEdge - 118, ty + 6, { width: 110, align: 'right', lineBreak: false });
+
+      const summaryBottom = Math.max(summaryTop + notesBoxH, ty + 20);
+
+      // 6. Professional Closing Appreciation & Support Banner (strictly inside printable zone)
+      const thanksTop = summaryBottom + 18;
+      const thanksBody =
+        'Thank you for choosing CodeLens! We appreciate your trust in our platform and are committed to helping you write, analyze, and understand code more effectively. If you have any questions regarding this invoice or your subscription, please reach out to us anytime.';
+      doc.font('Helvetica').fontSize(8);
+      const thanksBodyH = doc.heightOfString(thanksBody, { width: contentW - 28 });
+      const supportEmail = cleanText(seller.supportEmail || 'codelens044@gmail.com');
+      const websiteUrl = cleanText(seller.websiteUrl);
+      const thanksBoxH = 26 + thanksBodyH + 22;
+
+      let renderThanksY = thanksTop;
+      if (renderThanksY + thanksBoxH > safeContentBottomY) {
+        doc.addPage();
+        doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+        renderThanksY = marginTop + 12;
+      }
+
+      doc.roundedRect(marginX, renderThanksY, contentW, thanksBoxH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+      doc.rect(marginX, renderThanksY, 3.5, thanksBoxH).fill(PALETTE.accent);
+
+      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(9.2)
+        .text('Thank you for subscribing to CodeLens!', marginX + 14, renderThanksY + 9, { width: contentW - 28, lineBreak: false });
+      doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8)
+        .text(thanksBody, marginX + 14, renderThanksY + 23, { width: contentW - 28 });
+
+      const contactLineY = renderThanksY + 23 + thanksBodyH + 6;
+      const contactInfo = websiteUrl
+        ? `Support: ${supportEmail}   |   Website: ${websiteUrl}   |   Need help? Our support team is here for you.`
+        : `Support: ${supportEmail}   |   Need help? Our support team is here for you.`;
+      doc.fillColor(PALETTE.accentText).font('Helvetica-Bold').fontSize(7.8)
+        .text(contactInfo, marginX + 14, contactLineY, { width: contentW - 28, lineBreak: false });
+
+      // 7. Stamp crisp single-line footer strictly above bottom margin on every page
+      const pageRange = doc.bufferedPageRange();
+      for (let i = pageRange.start; i < pageRange.start + pageRange.count; i++) {
+        doc.switchToPage(i);
+        const footerLineY = pageH - marginBottom - 18; // ~795.89pt - 18? Wait: 841.89 - 28 - 18 = 795.89pt, well inside 813.89pt!
+        doc.moveTo(marginX, footerLineY - 6).lineTo(rightEdge, footerLineY - 6).lineWidth(0.5).stroke(PALETTE.border);
+        doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(7.5).text(
+          `${seller.businessLegalName || 'CodeLens'}  ·  System-generated document (${invoice.invoiceNumber})  ·  Page ${i + 1} of ${pageRange.count}`,
+          marginX,
+          footerLineY,
+          { width: contentW, align: 'center', lineBreak: false }
+        );
+      }
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+export function resolveSafeInvoicePdfPath(fileName, storageDir = getBillingConfig().invoice.storageDir) {
+  const safeName = path.basename(String(fileName || ''));
+  if (!safeName || !safeName.endsWith('.pdf') || safeName !== fileName) {
+    return null;
+  }
+  const baseDir = path.resolve(storageDir);
+  const fullPath = path.resolve(baseDir, safeName);
+  if (!fullPath.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+  return fullPath;
+}
+
+export async function saveInvoicePdfFile(invoice, storageDir = getBillingConfig().invoice.storageDir) {
+  const buffer = await renderInvoicePdfBuffer(invoice);
+  const safeName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`;
+  const baseDir = path.resolve(storageDir);
+  await mkdir(baseDir, { recursive: true });
+  const fullPath = path.join(baseDir, safeName);
+  await writeFile(fullPath, buffer, { mode: 0o600 });
+  return { fileName: safeName, fullPath, buffer };
+}
+
+export async function loadOrRenderInvoicePdf(invoice, storageDir = getBillingConfig().invoice.storageDir) {
+  if (invoice.pdfFileName) {
+    const safePath = resolveSafeInvoicePdfPath(invoice.pdfFileName, storageDir);
+    if (safePath && fs.existsSync(safePath)) {
+      return readFile(safePath);
+    }
+  }
+  return renderInvoicePdfBuffer(invoice);
+}
+
+export default {
+  formatMoney,
+  formatPdfMoney,
+  renderInvoicePdfBuffer,
+  resolveSafeInvoicePdfPath,
+  saveInvoicePdfFile,
+  loadOrRenderInvoicePdf
+};
