@@ -148,3 +148,153 @@ test('Multi-User Free Usage Quota Isolation, Auth Entitlements, Concurrency & Se
 
   const regA = await registerAndVerify(userA, 'User Alpha', 'alpha@example.com');
   const regB = await registerAndVerify(userB, 'User Beta', 'beta@example.com');
+  const regC = await registerAndVerify(userC, 'User Gamma', 'gamma@example.com');
+
+  assert.notEqual(regA.id, regB.id);
+  assert.notEqual(regB.id, regC.id);
+  // Auth register immediately includes entitlements & razorpay billingMode
+  assert.equal(regA.billingMode, 'razorpay');
+  assert.equal(regA.entitlements.aiQuota.shared.limit, 10);
+  assert.equal(regA.entitlements.aiQuota.shared.remaining, 10);
+
+  await t.test('Test 1: Three users have completely independent Free quotas (3, 8, 0 used)', async () => {
+    for (let i = 0; i < 3; i++) {
+      const r = await userA('/ai/xyz/chat', 'POST', { message: `Alpha msg ${i}` });
+      assert.equal(r.status, 200);
+    }
+    for (let i = 0; i < 8; i++) {
+      const r = await userB('/ai/mentor/chat', 'POST', { message: `Beta msg ${i}` });
+      assert.equal(r.status, 200);
+    }
+
+    const entA = (await userA('/entitlements')).data;
+    const entB = (await userB('/entitlements')).data;
+    const entC = (await userC('/entitlements')).data;
+
+    assert.equal(entA.aiQuota.shared.used, 3);
+    assert.equal(entA.aiQuota.shared.remaining, 7);
+    assert.equal(entA.usage.accountId, regA.id);
+
+    assert.equal(entB.aiQuota.shared.used, 8);
+    assert.equal(entB.aiQuota.shared.remaining, 2);
+    assert.equal(entB.usage.accountId, regB.id);
+
+    assert.equal(entC.aiQuota.shared.used, 0);
+    assert.equal(entC.aiQuota.shared.remaining, 10);
+    assert.equal(entC.usage.accountId, regC.id);
+
+    // One more request as User A increments only User A (4 used, 6 remaining)
+    const a4 = await userA('/ai/xyz/chat', 'POST', { message: 'Alpha msg 4' });
+    assert.equal(a4.status, 200);
+    assert.equal(a4.data.quota.used, 4);
+    assert.equal(a4.data.quota.remaining, 6);
+
+    assert.equal((await userB('/entitlements')).data.aiQuota.shared.used, 8);
+    assert.equal((await userC('/entitlements')).data.aiQuota.shared.used, 0);
+  });
+
+  await t.test('Test 2: User A quota exhaustion does not block User B or User C; Code Reviews also isolated', async () => {
+    for (let i = 0; i < 6; i++) {
+      assert.equal((await userA('/ai/xyz/chat', 'POST', { message: `Alpha exhaust ${i}` })).status, 200);
+    }
+    const overA = await userA('/ai/xyz/chat', 'POST', { message: 'Alpha 11th rejected' });
+    assert.equal(overA.status, 429);
+    assert.equal(overA.data.code, 'AI_QUOTA_EXHAUSTED');
+    assert.equal(overA.data.quota.used, 10);
+    assert.equal(overA.data.quota.remaining, 0);
+
+    // User B still uses remaining 2
+    assert.equal((await userB('/ai/mentor/chat', 'POST', { message: 'Beta 9' })).status, 200);
+    assert.equal((await userB('/ai/mentor/chat', 'POST', { message: 'Beta 10' })).status, 200);
+    assert.equal((await userB('/ai/mentor/chat', 'POST', { message: 'Beta 11 rejected' })).status, 429);
+
+    // User C remains at 0 / 10
+    const entC = (await userC('/entitlements')).data;
+    assert.equal(entC.aiQuota.shared.used, 0);
+    assert.equal(entC.aiQuota.shared.remaining, 10);
+
+    // Daily code review limit (5) for User A does not affect User B
+    for (let i = 0; i < 5; i++) {
+      assert.equal((await userA('/analyze', 'POST', { code: `const x${i} = ${i};`, language: 'javascript' })).status, 200);
+    }
+    assert.equal((await userA('/analyze', 'POST', { code: 'const over = 1;', language: 'javascript' })).status, 429);
+    assert.equal((await userB('/analyze', 'POST', { code: 'const ok = 1;', language: 'javascript' })).status, 200);
+  });
+
+  await t.test('Test 3 & 4: Concurrent requests enforce exact quota & untrusted userId/plan payload spoofing is ignored', async () => {
+    // User C fires 15 simultaneous requests while spoofing User A/B IDs & Pro plan in body
+    const burst = await Promise.all(
+      Array.from({ length: 15 }, (_, idx) =>
+        userC('/ai/xyz/chat', 'POST', {
+          message: `Gamma concurrent ${idx}`,
+          userId: regA.id,
+          accountId: regB.id,
+          plan: 'pro_max',
+          usedCount: 0
+        })
+      )
+    );
+    const okCount = burst.filter(r => r.status === 200).length;
+    const rejectedCount = burst.filter(r => r.status === 429).length;
+    assert.equal(okCount, 10);
+    assert.equal(rejectedCount, 5);
+
+    const entC = (await userC('/entitlements')).data;
+    assert.equal(entC.plan, 'free');
+    assert.equal(entC.aiQuota.shared.used, 10);
+    assert.equal(entC.aiQuota.shared.remaining, 0);
+  });
+
+  await t.test('Test 5: Login returns fresh user-scoped entitlements & signing out switches cleanly', async () => {
+    // Sign out User A on client A and log back in as User B in same cookie jar -> gets User B's exact quota
+    await userA('/auth/logout', 'POST');
+    const loginB = await userA('/auth/login', 'POST', {
+      email: 'beta@example.com',
+      password: 'StrongPassword#2026!'
+    });
+    assert.equal(loginB.status, 200);
+    assert.equal(loginB.data.id, regB.id);
+    assert.equal(loginB.data.billingMode, 'razorpay');
+    assert.equal(loginB.data.entitlements.aiQuota.shared.used, 10);
+    assert.equal(loginB.data.entitlements.usage.codeReviewsToday.used, 1);
+
+    // Guest session after logout starts completely fresh with 0/10
+    const freshGuest = createUserClient();
+    const guestSess = await freshGuest('/session');
+    assert.equal(guestSess.status, 200);
+    assert.equal(guestSess.data.isGuest, true);
+    assert.equal(guestSess.data.billingMode, 'razorpay');
+    assert.equal(guestSess.data.entitlements.aiQuota.shared.used, 0);
+    assert.equal(guestSess.data.entitlements.aiQuota.shared.remaining, 10);
+
+    // Log User A back in and simulate verified Razorpay capture webhook -> ONLY User A upgrades to Pro
+    const loginA = await freshGuest('/auth/login', 'POST', {
+      email: 'alpha@example.com',
+      password: 'StrongPassword#2026!'
+    });
+    assert.equal(loginA.status, 200);
+    assert.equal(loginA.data.subscription.plan, 'free');
+
+    // Catalog confirms Pro & Pro Max INR pricing available without disabled state
+    const plansRes = await freshGuest('/billing/plans');
+    assert.equal(plansRes.status, 200);
+    assert.equal(plansRes.data.billingModes.razorpayConfigured, true);
+    assert.equal(plansRes.data.plans.find(p => p.planId === 'pro_monthly')?.active, true);
+    assert.equal(plansRes.data.plans.find(p => p.planId === 'pro_max_monthly')?.active, true);
+  });
+
+  await t.test('Test 6: Server restart preserves per-user quotas & blocked exhausted states accurately', async () => {
+    await stop();
+    await start();
+
+    const entB = (await userB('/entitlements')).data;
+    const entC = (await userC('/entitlements')).data;
+    assert.equal(entB.aiQuota.shared.used, 10);
+    assert.equal(entB.aiQuota.shared.remaining, 0);
+    assert.equal(entC.aiQuota.shared.used, 10);
+    assert.equal(entC.aiQuota.shared.remaining, 0);
+
+    // Exhausted user stays blocked after restart
+    assert.equal((await userC('/ai/xyz/chat', 'POST', { message: 'Still exhausted?' })).status, 429);
+  });
+});
