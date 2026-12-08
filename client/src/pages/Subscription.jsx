@@ -15,16 +15,192 @@ const faqs = [
   ['What happens to my data if I downgrade?', 'Your saved snippets and learning paths remain available. You can still export or delete snippets and complete existing lessons, but adding beyond free plan limits requires Pro or Pro Max.']
 ];
 
-export default function Subscription({ account, setAccount, mutate, notify, setModal, refresh }) {
-  const [interval, setInterval] = useState('monthly'); const [demoOpen, setDemoOpen] = useState(false); const [cancelOpen, setCancelOpen] = useState(false); const [busy, setBusy] = useState(false); const [openFaq, setOpenFaq] = useState(0);
-  const pro = account.subscription.plan === 'pro'; const demo = account.billingMode === 'demo';
-  const checkout = async confirmDemo => {
-    if (account.billingMode === 'stripe' && account.isGuest) { setModal('auth'); notify('Create an account to keep your subscription linked to you.', 'info'); return; }
-    if (demo && !confirmDemo) { setDemoOpen(true); return; }
-    setBusy(true);
-    try { const data = await api('/billing/checkout', { method: 'POST', body: { interval, confirmDemo: !!confirmDemo } }); if (data.url) location.assign(data.url); else { setAccount(data.account); setDemoOpen(false); notify('Demo Pro activated. No payment was collected.'); } }
-    catch (e) { notify(e.message, 'error'); }
-    finally { setBusy(false); }
+function formatPriceMajor(minor, currency = 'INR') {
+  const num = Number(minor || 0) / 100;
+  return Number.isInteger(num) ? String(num) : num.toFixed(2);
+}
+
+function loadRazorpayCheckoutScript() {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (typeof window.Razorpay === 'function') return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      const checkReady = () => resolve(typeof window.Razorpay === 'function');
+      existing.addEventListener('load', checkReady, { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      setTimeout(() => resolve(typeof window.Razorpay === 'function'), 4000);
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(typeof window.Razorpay === 'function');
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+}
+
+export default function Subscription({ account, setAccount, mutate, notify, setModal, refresh, navigate }) {
+  const [interval, setInterval] = useState('monthly');
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [busyPlan, setBusyPlan] = useState(null);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [openFaq, setOpenFaq] = useState(0);
+  const [catalog, setCatalog] = useState(null);
+  const [invoices, setInvoices] = useState([]);
+  const [loadingInvoices, setLoadingInvoices] = useState(false);
+  const [resendingInvoice, setResendingInvoice] = useState(null);
+  const [previewInvoice, setPreviewInvoice] = useState(null);
+
+  const currentTier = account.subscription?.plan || 'free';
+  const isPaid = currentTier === 'pro' || currentTier === 'pro_max';
+  const isProMax = currentTier === 'pro_max';
+  const razorpayConfigured = Boolean(catalog?.billingModes?.razorpayConfigured || account.billingMode === 'razorpay');
+  const razorpayMode = catalog?.billingModes?.razorpayMode || account.razorpayMode || 'test';
+  const demo = (account.billingMode === 'demo' || catalog?.billingModes?.demoBilling) && !razorpayConfigured;
+  const razorpayActive = razorpayConfigured;
+  const catalogLoaded = Boolean(catalog);
+  const busy = Boolean(busyPlan) || verifyingPayment;
+
+  useEffect(() => {
+    refresh?.().catch(() => {});
+    api('/billing/plans').then(setCatalog).catch(() => {});
+    setLoadingInvoices(true);
+    api('/billing/invoices')
+      .then(d => setInvoices(d.invoices || []))
+      .catch(() => {})
+      .finally(() => setLoadingInvoices(false));
+  }, [account.id, currentTier, refresh]);
+
+  const currency = catalog?.currency || 'INR';
+  const symbol = catalog?.currencySymbol || (currency === 'INR' ? '₹' : '$');
+  const freePlan = catalog?.plans?.find(p => p.planId === 'free');
+  const proMonthlyPlan = catalog?.plans?.find(p => p.planId === 'pro_monthly');
+  const proMaxMonthlyPlan = catalog?.plans?.find(p => p.planId === 'pro_max_monthly');
+
+  const proMonthlyMinor = proMonthlyPlan?.amountInPaise ?? proMonthlyPlan?.priceMinor ?? 19900;
+  const maxMonthlyMinor = proMaxMonthlyPlan?.amountInPaise ?? proMaxMonthlyPlan?.priceMinor ?? 49900;
+
+  const displayedProRate = formatPriceMajor(proMonthlyMinor, currency);
+  const displayedMaxRate = formatPriceMajor(maxMonthlyMinor, currency);
+
+  const proBillingDetail = `${symbol}${displayedProRate} billed monthly. Cancel anytime.`;
+  const maxBillingDetail = `${symbol}${displayedMaxRate} billed monthly. Cancel anytime.`;
+
+  const startRazorpayCheckout = async (selectedTier = 'pro', confirmDemo = false) => {
+    if (busy) return;
+    if (!demo && account.isGuest) {
+      setModal('auth');
+      notify('Create or sign in to an account to link your subscription and invoices.', 'info');
+      return;
+    }
+    if (demo && !confirmDemo) {
+      setDemoOpen(true);
+      return;
+    }
+
+    const planId = selectedTier === 'pro_max' ? 'pro_max_monthly' : 'pro_monthly';
+
+    setBusyPlan(selectedTier);
+    try {
+      if (demo && confirmDemo) {
+        const demoRes = await api('/billing/checkout', {
+          method: 'POST',
+          body: { interval: 'monthly', confirmDemo: true, provider: 'demo' }
+        });
+        setAccount(demoRes.account);
+        setDemoOpen(false);
+        notify('Demo Pro activated. No payment was collected.');
+        return;
+      }
+
+      const orderData = await api('/payments/create-order', {
+        method: 'POST',
+        body: { planId, tier: selectedTier, interval: 'monthly' }
+      });
+
+      const checkoutAmountInPaise = Number(orderData.amountInPaise ?? orderData.amountMinor ?? orderData.amount);
+      if (!Number.isInteger(checkoutAmountInPaise) || checkoutAmountInPaise <= 0) {
+        throw new Error('Server returned an invalid Razorpay order amount.');
+      }
+
+      sessionStorage.setItem('codelens_last_order_id', orderData.orderId);
+
+      const scriptReady = await loadRazorpayCheckoutScript();
+      if (!scriptReady || typeof window.Razorpay !== 'function') {
+        notify('Unable to load Razorpay Checkout script. View order status to retry.', 'error');
+        history.replaceState({}, '', `/billing?orderId=${encodeURIComponent(orderData.orderId)}#payment-result`);
+        navigate?.('payment-result');
+        return;
+      }
+
+      const rzp = new window.Razorpay({
+        key: orderData.keyId,
+        amount: checkoutAmountInPaise,
+        currency: orderData.currency || 'INR',
+        name: 'CodeLens',
+        description: orderData.planName || (selectedTier === 'pro_max' ? 'CodeLens Pro Max (Monthly)' : 'CodeLens Pro (Monthly)'),
+        order_id: orderData.razorpayOrderId,
+        prefill: {
+          name: orderData.prefill?.name || account.profile?.name || '',
+          email: orderData.prefill?.email || account.email || ''
+        },
+        notes: {
+          internalOrderId: orderData.orderId,
+          planId: orderData.planId
+        },
+        theme: {
+          color: selectedTier === 'pro_max' ? '#5e4db2' : '#358768'
+        },
+        modal: {
+          ondismiss: () => {
+            setBusyPlan(null);
+            notify('Checkout window closed. No charge completed.', 'info');
+          }
+        },
+        handler: async (response) => {
+          setVerifyingPayment(true);
+          try {
+            const verified = await api('/payments/verify', {
+              method: 'POST',
+              body: {
+                orderId: orderData.orderId,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature
+              }
+            });
+            if (verified.account) setAccount(verified.account);
+            await refresh();
+            const invRes = await api('/billing/invoices').catch(() => ({ invoices: [] }));
+            setInvoices(invRes.invoices || []);
+            notify(`Payment verified! ${selectedTier === 'pro_max' ? 'CodeLens Pro Max' : 'CodeLens Pro'} is now active.`);
+          } catch (err) {
+            notify(err.message || 'Payment signature verification failed.', 'error');
+            history.replaceState({}, '', `/billing?orderId=${encodeURIComponent(orderData.orderId)}#payment-result`);
+            navigate?.('payment-result');
+          } finally {
+            setVerifyingPayment(false);
+            setBusyPlan(null);
+          }
+        }
+      });
+
+      rzp.on('payment.failed', (failure) => {
+        const msg = failure?.error?.description || 'Payment failed in Razorpay Checkout. Please try again.';
+        setBusyPlan(null);
+        notify(msg, 'error');
+      });
+
+      rzp.open();
+    } catch (e) {
+      setBusyPlan(null);
+      notify(e.message, 'error');
+    }
   };
   const manage = async () => { if (account.subscription.demo) { setCancelOpen(true); return; } setBusy(true); try { const data = await api('/billing/portal', { method: 'POST' }); location.assign(data.url); } catch (e) { notify(e.message, 'error'); } finally { setBusy(false); } };
   return <><PageHeading eyebrow="A LITTLE MORE POSSIBILITY" title="Invest in your" accent="next chapter." description="Start for free. Make more room for your momentum when you’re ready."><div className="billing-heading-art"><Crown size={37} /><Sparkles size={18} /><span>For the things you’ll build.</span></div></PageHeading>
