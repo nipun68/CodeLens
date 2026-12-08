@@ -127,7 +127,7 @@ export default function Algorithms({ account, navigate }) {
     const val = isNaN(Number(listInput)) ? listInput.trim() : Number(listInput);
     setListItems([...listItems, val]);
     setListHighlight(listItems.length);
-    setListLog({ text: `Appended "${val}" to linked list. Time Complexity: O(n)`, icon: '🔗' });
+    setListLog({ text: `Appended "${val}". Time Complexity: O(n)`, icon: '🔗' });
     setListInput('');
     setTimeout(() => setListHighlight(null), 1200);
   };
@@ -142,77 +142,107 @@ export default function Algorithms({ account, navigate }) {
     setTimeout(() => setListHighlight(null), 1200);
   };
 
-  const handleListDeleteHead = () => {
-    if (listItems.length === 0) {
-      setListLog({ text: 'Linked List is already empty.', icon: '⚠️' });
-      return;
+  // ---- Min-Heap Handlers ----
+  const handleHeapInsert = () => {
+    const n = Number(heapInput);
+    if (!heapInput.trim() || !Number.isFinite(n)) return;
+    const arr = [...heapItems, n];
+    let i = arr.length - 1;
+    while (i > 0) {
+      const p = Math.floor((i - 1) / 2);
+      if (arr[p] <= arr[i]) break;
+      [arr[p], arr[i]] = [arr[i], arr[p]];
+      i = p;
     }
-    const val = listItems[0];
-    setListItems(listItems.slice(1));
-    setListLog({ text: `Deleted head "${val}". Time Complexity: O(1)`, icon: '✂️' });
+    setHeapItems(arr);
+    setHeapInput('');
+    setHeapLog({ text: `Inserted ${n} and bubbled up. Time Complexity: O(log n)`, icon: '⛰️' });
   };
 
-  const handleListClear = () => {
-    setListItems([]);
-    setListLog({ text: 'Cleared linked list. Time Complexity: O(1)', icon: '🧹' });
+  const handleHeapPop = () => {
+    if (heapItems.length === 0) return;
+    const min = heapItems[0];
+    const arr = [...heapItems];
+    const last = arr.pop();
+    if (arr.length > 0) {
+      arr[0] = last;
+      let i = 0;
+      while (true) {
+        let smallest = i;
+        const l = 2 * i + 1;
+        const r = 2 * i + 2;
+        if (l < arr.length && arr[l] < arr[smallest]) smallest = l;
+        if (r < arr.length && arr[r] < arr[smallest]) smallest = r;
+        if (smallest === i) break;
+        [arr[i], arr[smallest]] = [arr[smallest], arr[i]];
+        i = smallest;
+      }
+    }
+    setHeapItems(arr);
+    setHeapLog({ text: `Extracted min ${min} and heapified down. Time Complexity: O(log n)`, icon: '⛰️' });
   };
+
+  // ---- Tree Handlers ----
+  const handleTreeInsert = () => {
+    const n = Number(treeInput);
+    if (!treeInput.trim() || !Number.isFinite(n)) return;
+    if (!treeNodes.includes(n)) {
+      setTreeNodes([...treeNodes, n].sort((a, b) => a - b));
+      setTreeLog({ text: `Added ${n} to ordered tree nodes. Search complexity: O(log n) balanced.`, icon: '🌳' });
+    }
+    setTreeInput('');
+  };
+
+  // ---- Graph Handlers ----
+  const handleGraphAddEdge = () => {
+    const u = graphFrom.trim().toUpperCase();
+    const v = graphTo.trim().toUpperCase();
+    if (!u || !v || u === v) return;
+    setGraphEdges(prev => [...prev, [u, v]]);
+    setGraphFrom('');
+    setGraphTo('');
+    setGraphLog({ text: `Added edge ${u} — ${v}. Adjacency insertion: O(1).`, icon: '🕸️' });
+  };
+
+  const adjacency = {};
+  for (const [u, v] of graphEdges) {
+    adjacency[u] = adjacency[u] || [];
+    adjacency[v] = adjacency[v] || [];
+    if (!adjacency[u].includes(v)) adjacency[u].push(v);
+    if (!adjacency[v].includes(u)) adjacency[v].push(u);
+  }
 
   return (
     <div className="ds-page">
-      {/* Header section with accent bar */}
       <div className="ds-header">
         <div className="ds-title-row">
           <span className="ds-accent-bar" />
           <h2 className="ds-heading">Data Structure Visualizer</h2>
         </div>
         <p className="ds-subtitle">
-          Interact with Array, Stack, Queue and Linked List — watch state change visually at each operation.
+          Free includes the interactive Array visualizer. Pro unlocks Stack, Queue, Linked List, Min-Heap, Tree, and Graph visualizers.
         </p>
       </div>
 
-      {/* 2x2 Interactive Visualizer Grid */}
       <div className="ds-grid">
-        {/* Card 1: Array */}
+        {/* Card 1: Array (Free) */}
         <div className="ds-card">
           <div className="ds-card-top">
             <div className="ds-card-title">
               <span className="ds-card-emoji">📦</span>
               <h3>Array</h3>
             </div>
+            <span className="ds-badge ds-badge-mint">FREE</span>
           </div>
-
           <div className="ds-controls">
-            <input 
-              type="text" 
-              placeholder="Value to insert" 
-              className="ds-input"
-              value={arrayValInput}
-              onChange={e => setArrayValInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleArrayInsert(); }}
-            />
-            <input 
-              type="text" 
-              placeholder="Index" 
-              className="ds-input ds-input-sm"
-              value={arrayIdxInput}
-              onChange={e => setArrayIdxInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleArrayInsert(); }}
-            />
-            <button className="ds-btn ds-btn-primary" onClick={handleArrayInsert}>
-              Insert
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleArrayDelete}>
-              Delete at Index
-            </button>
-            <button className="ds-btn ds-btn-danger" onClick={handleArrayClear}>
-              Clear
-            </button>
+            <input type="text" placeholder="Value" className="ds-input" value={arrayValInput} onChange={e => setArrayValInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleArrayInsert()} />
+            <input type="text" placeholder="Idx" className="ds-input ds-input-sm" value={arrayIdxInput} onChange={e => setArrayIdxInput(e.target.value)} />
+            <button className="ds-btn ds-btn-primary" onClick={handleArrayInsert}>Insert</button>
+            <button className="ds-btn ds-btn-outline" onClick={handleArrayDelete}>Delete</button>
+            <button className="ds-btn ds-btn-danger" onClick={() => setArrayItems([])}>Clear</button>
           </div>
-
           <div className="ds-stage ds-stage-array">
-            {arrayItems.length === 0 ? (
-              <span className="ds-empty-msg">Array is empty. Insert a value above.</span>
-            ) : (
+            {arrayItems.length === 0 ? <span className="ds-empty-msg">Array is empty.</span> : (
               <div className="ds-array-row">
                 {arrayItems.map((val, idx) => (
                   <div key={idx} className={`ds-array-cell ${arrayHighlight === idx ? 'cell-highlight' : ''}`}>
@@ -223,63 +253,22 @@ export default function Algorithms({ account, navigate }) {
               </div>
             )}
           </div>
-
-          <div className="ds-log-bar">
-            <span className="ds-log-icon">{arrayLog.icon}</span>
-            <span className="ds-log-text">{arrayLog.text}</span>
-          </div>
+          <div className="ds-log-bar"><span className="ds-log-icon">{arrayLog.icon}</span><span className="ds-log-text">{arrayLog.text}</span></div>
         </div>
 
-        {/* Card 2: Stack */}
+        {/* Card 2: Stack (Pro) */}
         <div className="ds-card">
           <div className="ds-card-top">
-            <div className="ds-card-title">
-              <span className="ds-card-emoji">🥞</span>
-              <h3>Stack</h3>
-            </div>
-            <span className="ds-badge ds-badge-mint">LIFO</span>
+            <div className="ds-card-title"><span className="ds-card-emoji">🥞</span><h3>Stack</h3></div>
+            <span className="ds-badge ds-badge-mint">LIFO · PRO</span>
           </div>
-
-          <div className="ds-controls">
-            <input 
-              type="text" 
-              placeholder="Value to push" 
-              className="ds-input"
-              value={stackInput}
-              onChange={e => setStackInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleStackPush(); }}
-            />
-            <button className="ds-btn ds-btn-primary" onClick={handleStackPush}>
-              Push
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleStackPop}>
-              Pop
-            </button>
-            <button className="ds-btn ds-btn-outline" onClick={handleStackPeek}>
-              Peek
-            </button>
-            <button className="ds-btn ds-btn-danger" onClick={handleStackClear}>
-              Clear
-            </button>
-          </div>
-
-          <div className="ds-stage ds-stage-stack">
-            {stackItems.length === 0 ? (
-              <span className="ds-empty-msg">Stack is empty. Push a value above.</span>
-            ) : (
-              <div className="ds-stack-col">
-                {/* Render from top to bottom */}
-                {[...stackItems].reverse().map((val, revIdx) => {
-                  const actualIdx = stackItems.length - 1 - revIdx;
-                  const isTop = revIdx === 0;
-                  return (
-                    <div key={actualIdx} className={`ds-stack-cell ${stackHighlight === actualIdx ? 'cell-highlight' : ''}`}>
-                      {isTop && <span className="ds-pill-top">TOP</span>}
-                      <div className={`ds-cell-box ${isTop ? 'box-top' : ''}`}>{val}</div>
-                      <span className="ds-cell-idx">[{actualIdx}]</span>
-                    </div>
-                  );
-                })}
+          {!isAllowed('stack') ? <ProVisualizerGate title="Stack" onUpgrade={goUpgrade} /> : (
+            <>
+              <div className="ds-controls">
+                <input type="text" placeholder="Value" className="ds-input" value={stackInput} onChange={e => setStackInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleStackPush()} />
+                <button className="ds-btn ds-btn-primary" onClick={handleStackPush}>Push</button>
+                <button className="ds-btn ds-btn-outline" onClick={handleStackPop}>Pop</button>
+                <button className="ds-btn ds-btn-danger" onClick={() => setStackItems([])}>Clear</button>
               </div>
             )}
           </div>
