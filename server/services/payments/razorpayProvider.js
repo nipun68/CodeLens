@@ -174,3 +174,180 @@ export class RazorpayProvider extends PaymentProvider {
 
     let remotePayment = payload.gatewayPaymentEntity || null;
     if (!remotePayment) {
+      const client = this.getClient();
+      try {
+        remotePayment = await client.payments.fetch(razorpayPaymentId);
+      } catch (err) {
+        return {
+          valid: false,
+          reason: err?.error?.description || err?.message || 'Unable to fetch Razorpay payment details'
+        };
+      }
+    }
+
+    if (!remotePayment || remotePayment.id !== razorpayPaymentId) {
+      return { valid: false, reason: 'Razorpay payment record mismatch' };
+    }
+    if (remotePayment.order_id && remotePayment.order_id !== razorpayOrderId) {
+      return { valid: false, reason: 'Razorpay payment does not belong to this order' };
+    }
+
+    const expectedAmount = Number(order.amountMinor);
+    const actualAmount = Number(remotePayment.amount);
+    if (!Number.isFinite(actualAmount) || actualAmount !== expectedAmount) {
+      return { valid: false, reason: `Amount mismatch: expected ${expectedAmount} paise, got ${actualAmount}` };
+    }
+
+    const actualCurrency = String(remotePayment.currency || '').toUpperCase();
+    if (actualCurrency !== String(order.currency || 'INR').toUpperCase()) {
+      return { valid: false, reason: `Currency mismatch: expected ${order.currency}, got ${actualCurrency}` };
+    }
+
+    // If auto-capture has not run yet and checkout signature verified, capture explicitly via SDK
+    if (remotePayment.status === 'authorized' && requireSignature) {
+      const client = this.getClient();
+      try {
+        remotePayment = await client.payments.capture(razorpayPaymentId, expectedAmount, actualCurrency);
+      } catch (err) {
+        return {
+          valid: false,
+          reason: err?.error?.description || err?.message || 'Razorpay payment capture failed'
+        };
+      }
+    }
+
+    if (remotePayment.status !== 'captured') {
+      return {
+        valid: false,
+        reason: `Payment is in ${remotePayment.status || 'unknown'} state and is not captured`,
+        gatewayStatus: remotePayment.status
+      };
+    }
+
+    return {
+      valid: true,
+      razorpayOrderId,
+      razorpayPaymentId,
+      providerPaymentId: razorpayPaymentId,
+      providerReference: remotePayment.acquirer_data?.upi_transaction_id || remotePayment.acquirer_data?.rrn || razorpayPaymentId,
+      paymentMethod: remotePayment.method || null,
+      amountMinor: actualAmount,
+      currency: actualCurrency,
+      gatewayStatus: remotePayment.status
+    };
+  }
+
+  /**
+   * Verifies Razorpay raw-body webhook signature using `x-razorpay-signature`.
+   */
+  verifyWebhook({ rawBody, headers = {} }) {
+    if (!Buffer.isBuffer(rawBody)) {
+      throw Object.assign(new Error('Raw Buffer body required for Razorpay webhook verification.'), {
+        status: 400,
+        code: 'INVALID_WEBHOOK_BODY',
+        expose: true
+      });
+    }
+
+    const webhookSecret = this.config?.webhookSecret;
+    if (!webhookSecret) {
+      throw Object.assign(new Error('RAZORPAY_WEBHOOK_SECRET is not configured.'), {
+        status: 503,
+        code: 'WEBHOOK_NOT_CONFIGURED',
+        expose: true
+      });
+    }
+
+    const normalizedHeaders = Object.fromEntries(
+      Object.entries(headers || {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v[0] : v])
+    );
+
+    const actualSig = normalizedHeaders['x-razorpay-signature'];
+    if (!actualSig || typeof actualSig !== 'string') {
+      throw Object.assign(new Error('Missing X-Razorpay-Signature header.'), {
+        status: 400,
+        code: 'INVALID_WEBHOOK_SIGNATURE',
+        expose: true
+      });
+    }
+
+    const expectedSig = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+    if (!timingSafeEqualHex(expectedSig, actualSig)) {
+      throw Object.assign(new Error('Webhook signature verification failed.'), {
+        status: 400,
+        code: 'INVALID_WEBHOOK_SIGNATURE',
+        expose: true
+      });
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      throw Object.assign(new Error('Malformed JSON webhook payload.'), {
+        status: 400,
+        code: 'INVALID_WEBHOOK_PAYLOAD',
+        expose: true
+      });
+    }
+
+    const eventType = String(payload?.event || '').trim();
+    if (!eventType) {
+      throw Object.assign(new Error('Missing Razorpay webhook event type.'), {
+        status: 400,
+        code: 'INVALID_WEBHOOK_EVENT',
+        expose: true
+      });
+    }
+
+    const payloadHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+    const eventIdHeader = normalizedHeaders['x-razorpay-event-id'];
+    const deliveryId = String(eventIdHeader || `${eventType}:${payloadHash.slice(0, 24)}`);
+
+    return {
+      verified: true,
+      deliveryId,
+      eventType,
+      payloadHash,
+      payload
+    };
+  }
+
+  async getPaymentStatus({ razorpayOrderId }) {
+    const client = this.getClient();
+    const paymentsRes = await client.orders.fetchPayments(razorpayOrderId);
+    const items = Array.isArray(paymentsRes?.items) ? paymentsRes.items : [];
+    const captured = items.find(p => p.status === 'captured');
+    const authorized = items.find(p => p.status === 'authorized');
+    const failed = items.find(p => p.status === 'failed');
+    const chosen = captured || authorized || failed || items[0] || null;
+    if (!chosen) {
+      return { status: 'PENDING', gatewayStatus: 'created', payment: null };
+    }
+    return {
+      status: chosen.status === 'captured' ? 'SUCCESS' : chosen.status === 'failed' ? 'FAILED' : 'PROCESSING',
+      gatewayStatus: chosen.status,
+      payment: chosen
+    };
+  }
+
+  async handleRefund({ razorpayPaymentId, amountMinor, reason = 'Refund requested' }) {
+    const client = this.getClient();
+    const refund = await client.payments.refund(razorpayPaymentId, {
+      amount: Math.round(Number(amountMinor)),
+      notes: { reason: String(reason).slice(0, 200) }
+    });
+    return {
+      refundId: refund.id,
+      status: refund.status,
+      amountMinor: Number(refund.amount || amountMinor)
+    };
+  }
+
+  async handleCancellation() {
+    // Razorpay orders expire naturally or are marked cancelled locally when checkout is aborted
+    return { cancelled: true };
+  }
+}
+
+export default RazorpayProvider;
