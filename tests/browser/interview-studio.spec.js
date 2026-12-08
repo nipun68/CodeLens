@@ -625,3 +625,213 @@ test('proctored coding + voice session detects camera/browser signals, deduplica
   const liveTracksAfter = await page.evaluate(() => (window.__CODELENS_TEST_TRACKS__ || []).filter(t => t.readyState === 'live').length);
   expect(liveTracksAfter).toBe(0);
 });
+
+test('Phase 5A resume upload, preview edit, custom role, JD gap check, and non-coding report', async ({ page }) => {
+  await premiumAccount(page, 'pro');
+  let resumeProfile = null;
+  let session = null;
+  const starts = [];
+
+  await page.route('**/api/interviews**', async route => {
+    const req = route.request();
+    const method = req.method();
+    const path = new URL(req.url()).pathname.replace('/api/interviews', '');
+
+    if (path === '/speech/status') return route.fulfill({ json: { configured: false, voices: [], quota: null } });
+    if (path === '/types') {
+      return route.fulfill({
+        json: {
+          types: [
+            { id: 'warm_up', label: 'Warm-up', description: 'Introductory fundamentals.', supportsCoding: false },
+            { id: 'technical', label: 'Technical', description: 'Role-specific internals.', supportsCoding: true },
+            { id: 'hr', label: 'HR', description: 'Motivation and role fit.', supportsCoding: false },
+            { id: 'behavioral', label: 'Behavioral', description: 'STAR situational prompts.', supportsCoding: false },
+            { id: 'coding', label: 'Coding', description: 'Judge0 algorithmic problems.', supportsCoding: true },
+            { id: 'resume_deep_dive', label: 'Resume Deep Dive', description: 'Projects & ownership.', supportsCoding: false },
+            { id: 'mixed', label: 'Mixed', description: 'Balanced simulation.', supportsCoding: true }
+          ],
+          difficulties: ['easy', 'medium', 'hard', 'adaptive'],
+          resumeLimits: { maxBytes: 5 * 1024 * 1024, maxPages: 12 }
+        }
+      });
+    }
+    if (!path) {
+      return route.fulfill({ json: { sessions: session ? [{ ...session, createdAt: new Date().toISOString() }] : [], nextCursor: null } });
+    }
+    if (path === '/resume/latest') return route.fulfill({ json: { profile: resumeProfile } });
+    if (path === '/resume/upload' && method === 'POST') {
+      expect(req.headers()['x-resume-consent']).toBe('true');
+      resumeProfile = {
+        id: 'res-prof-1',
+        fileName: decodeURIComponent(req.headers()['x-file-name'] || 'resume.pdf'),
+        fileType: 'pdf',
+        fileSizeBytes: 1200,
+        editedByUser: false,
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+        profile: {
+          headline: 'Backend Developer building Node services',
+          levelSignal: 'intermediate',
+          yearsEstimate: 2,
+          skills: [{ name: 'Node.js', inferred: false }, { name: 'PostgreSQL', inferred: false }],
+          projects: [{
+            title: 'StreamLedger',
+            stack: ['Node.js', 'Redis'],
+            summary: 'Idempotent webhook processor',
+            contribution: 'Implemented Redis leases',
+            sourceEvidence: 'Project: StreamLedger',
+            inferred: false
+          }],
+          education: [{ degree: 'B.Tech', field: 'CS', yearOrStatus: '2024' }],
+          experience: []
+        }
+      };
+      return route.fulfill({ status: 201, json: { profile: resumeProfile, deduplicated: false } });
+    }
+    if (path === '/resume/res-prof-1' && method === 'PATCH') {
+      const body = req.postDataJSON();
+      resumeProfile = {
+        ...resumeProfile,
+        editedByUser: true,
+        profile: { ...resumeProfile.profile, ...body }
+      };
+      return route.fulfill({ json: { profile: resumeProfile } });
+    }
+    if (path === '/resume/res-prof-1' && method === 'DELETE') {
+      resumeProfile = null;
+      return route.fulfill({ json: { deleted: true } });
+    }
+    if (path === '/adaptive' && method === 'POST') {
+      const body = req.postDataJSON();
+      starts.push(body);
+      expect(body.interviewMode).toBe('resume');
+      expect(body.interviewType).toBe('resume_deep_dive');
+      expect(body.includeCoding).toBe(false);
+      expect(body.customRole).toBe('Platform Engineer');
+      expect(body.targetCompany).toBe('Stripe');
+      session = {
+        id: 'phase5a-sess',
+        mode: 'adaptive',
+        status: 'in_progress',
+        state: 'awaiting_answer',
+        role: 'custom',
+        customRole: 'Platform Engineer',
+        targetCompany: 'Stripe',
+        interviewMode: 'resume',
+        interviewType: 'resume_deep_dive',
+        experienceLevel: 'intermediate',
+        difficulty: 'adaptive',
+        durationMinutes: 10,
+        includeCoding: false,
+        answered: 0,
+        deadline: new Date(Date.now() + 600000).toISOString(),
+        lastQuestionId: 'q-res-1',
+        question: {
+          id: 'q-res-1',
+          kind: 'open',
+          subType: 'resume_deep_dive',
+          targetProject: 'StreamLedger',
+          topic: 'systems',
+          difficulty: 'medium',
+          prompt: 'How did you guarantee atomic webhook processing in StreamLedger?'
+        }
+      };
+      return route.fulfill({ status: 201, json: { session } });
+    }
+    if (path.endsWith('/answers') && method === 'PUT') {
+      session = { ...session, answered: 1, state: 'ready_to_complete', question: null };
+      return route.fulfill({ json: { session } });
+    }
+    if (path.endsWith('/complete') && method === 'POST') {
+      session = {
+        ...session,
+        status: 'completed',
+        state: 'completed',
+        completedAt: new Date().toISOString(),
+        report: {
+          interviewMode: 'resume',
+          interviewType: 'resume_deep_dive',
+          targetRole: 'Platform Engineer',
+          targetCompany: 'Stripe',
+          completionReason: 'partial',
+          answered: 1,
+          plannedQuestions: 3,
+          score: 84,
+          scoreBreakdown: 'Weighted AI rubric score across 1 answered turn.',
+          dimensions: { technical_ownership: 88, architecture_decisions: 80, depth: 85, impact_clarity: 83 },
+          strengths: ['StreamLedger: Clear atomic idempotency boundary'],
+          weaknesses: ['Discuss Redis lease expiry corner cases'],
+          corrections: ['Use fencing tokens on lease renewal'],
+          studyRecommendations: ['Review distributed locks'],
+          resumeUnderstanding: {
+            assessedTurns: 1,
+            ownershipScore: 88,
+            projectsDiscussed: ['StreamLedger'],
+            summary: 'Demonstrated strong ownership of StreamLedger idempotency guarantees.'
+          },
+          jdGapAnalysis: {
+            matchedSkills: ['Node.js', 'PostgreSQL'],
+            gapSkills: ['Kafka', 'Kubernetes'],
+            recommendation: 'Build a hands-on exercise covering Kafka.'
+          },
+          questionFeedback: [{
+            kind: 'open',
+            subType: 'resume_deep_dive',
+            topic: 'systems',
+            difficulty: 'medium',
+            prompt: 'How did you guarantee atomic webhook processing in StreamLedger?',
+            answered: true,
+            score: 84,
+            dimensions: { technical_ownership: 88, architecture_decisions: 80 }
+          }],
+          learningResources: [{ hash: 'career', title: 'Career Goals & Roadmap', description: 'Track target role milestones.' }]
+        }
+      };
+      return route.fulfill({ json: { session } });
+    }
+    return route.fulfill({ json: { session } });
+  });
+
+  await page.goto('/#interviewer', { waitUntil: 'domcontentloaded' });
+  await page.getByLabel(/Resume-based/i).check();
+  await page.getByLabel(/I consent to extract structured skills/i).check();
+
+  const fileInput = page.locator('.interview-upload-btn input[type="file"]');
+  await fileInput.setInputFiles({
+    name: 'asha-resume.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF')
+  });
+
+  await expect(page.getByText('StreamLedger', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit parsed details' }).click();
+  await page.getByLabel('Candidate headline').fill('Senior Platform & Backend Engineer');
+  await page.getByRole('button', { name: 'Save resume edits' }).click();
+  await expect(page.getByText('Senior Platform & Backend Engineer')).toBeVisible();
+
+  await page.getByLabel('Target role').selectOption('custom');
+  await page.getByLabel('Custom target role').fill('Platform Engineer');
+  await page.getByLabel(/Target company/i).fill('Stripe');
+  await page.getByLabel(/Job description/i).fill('Looking for Node.js, PostgreSQL, Kafka, and Kubernetes experience.');
+  await page.getByLabel('Difficulty').selectOption('adaptive');
+  await expect(page.getByText(/coding sandbox is disabled/i)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Start interview' }).click();
+  await expect(page.getByText(/Project: StreamLedger/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: /How did you guarantee atomic webhook processing/i })).toBeVisible();
+  await expect(page.getByLabel(/Solution editor/)).toHaveCount(0);
+
+  await page.getByLabel('Your answer').fill('Used PostgreSQL unique idempotency keys paired with Redis leases.');
+  await page.getByRole('button', { name: 'Submit answer' }).click();
+  await page.getByRole('button', { name: 'Finish and view report' }).click();
+
+  await expect(page.locator('.interview-report').getByText('Platform Engineer @ Stripe', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Project depth & ownership/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Job description skill-gap check/i })).toBeVisible();
+  await expect(page.locator('.interview-chip.is-gap', { hasText: 'Kafka' })).toBeVisible();
+
+  // Verify returning to Dashboard allows explicit deletion of resume data
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await page.getByLabel(/Resume-based/i).check();
+  await page.getByRole('button', { name: 'Delete resume data' }).click();
+  await expect(page.getByText(/Structured resume profile deleted/i)).toBeVisible();
+});
