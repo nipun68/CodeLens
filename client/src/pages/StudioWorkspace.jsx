@@ -114,6 +114,7 @@ export default function StudioWorkspace({
   setTheme,
   notify,
   account,
+  setAccount,
   mutate,
   initialAlgorithm = 'bubble-sort',
   initialCode = null,
@@ -197,6 +198,63 @@ export default function StudioWorkspace({
   const [graphViewMode, setGraphViewMode] = useState('network'); // 'network' | 'matrix'
   const [isVisBannerCollapsed, setIsVisBannerCollapsed] = useState(false);
   const tabsBarRef = useRef(null);
+  const [serverEntitlements, setServerEntitlements] = useState(() => account?.entitlements || null);
+
+  const refreshEntitlements = useCallback(async () => {
+    try {
+      const summary = await api('/entitlements');
+      if (summary && summary.features) {
+        setServerEntitlements(summary);
+        setAccount?.(prev => prev ? {
+          ...prev,
+          entitlements: summary,
+          subscription: {
+            ...prev.subscription,
+            plan: summary.plan,
+            planId: summary.planId,
+            planName: summary.planName,
+            status: summary.status,
+            isActive: summary.isActive
+          }
+        } : prev);
+      }
+    } catch {
+      // Keep safe fallback if guest/session hasn't initialized yet
+    }
+  }, [setAccount]);
+
+  useEffect(() => {
+    if (account?.entitlements) {
+      setServerEntitlements(account.entitlements);
+    }
+    refreshEntitlements();
+  }, [account?.id, account?.subscription?.plan, account?.subscription?.status, refreshEntitlements]);
+
+  const effectiveEntitlements = serverEntitlements || account?.entitlements || {
+    plan: 'free',
+    status: 'inactive',
+    features: {
+      basicExecution: true,
+      basicTrace: true,
+      maxTraceSteps: 150,
+      basicAlgorithmOverview: true,
+      advancedAlgorithmVisualization: false,
+      callStackVisualization: false,
+      memoryVisualization: false,
+      aiCodeExplanation: true,
+      aiBugDetection: true,
+      aiBasicSuggestions: true,
+      aiCodeOptimization: false,
+      aiRefactoring: false,
+      aiPerformanceAnalysis: false,
+      aiAlternativeAlgorithms: false,
+      aiMultipleOptimizationStrategies: false
+    }
+  };
+  const isProTier = effectiveEntitlements.plan === 'pro' || effectiveEntitlements.plan === 'pro_max';
+  const callStackUnlocked = Boolean(effectiveEntitlements.features?.callStackVisualization);
+  const memoryUnlocked = Boolean(effectiveEntitlements.features?.memoryVisualization);
+  const advancedAlgoUnlocked = Boolean(effectiveEntitlements.features?.advancedAlgorithmVisualization);
 
   // Index complexity findings by starting line for inline editor annotations
   const findingsByStartLine = useMemo(() => {
@@ -465,7 +523,21 @@ export default function StudioWorkspace({
       setIsExecuting(true);
       setExecutionStage('validating');
 
-      const res = mode === 'run' ? runJavaScriptCode(code) : traceJavaScriptCode(code);
+      const rawRes = mode === 'run'
+        ? runJavaScriptCode(code)
+        : traceJavaScriptCode(code, { maxSteps: effectiveEntitlements.features?.maxTraceSteps || 150 });
+      const res = mode === 'trace' && Array.isArray(rawRes.steps)
+        ? {
+            ...rawRes,
+            callStackLocked: !callStackUnlocked,
+            memoryLocked: !memoryUnlocked,
+            steps: rawRes.steps.map(step => ({
+              ...step,
+              ...(!callStackUnlocked ? { callStack: [], stackFrames: undefined } : {}),
+              ...(!memoryUnlocked ? { memory: undefined } : {})
+            }))
+          }
+        : rawRes;
       if (activeExecutionIdRef.current !== runId || sourceVersionRef.current !== currentSourceVersion) {
         setIsExecuting(false);
         return; // Discard stale execution
@@ -848,6 +920,9 @@ export default function StudioWorkspace({
 
   const currentStep = reconstructed.currentStep || (trace.steps && trace.steps[currentStepIndex]) || null;
   const activeLine = currentStep?.sourceLine || currentStep?.line || null;
+  const algoIntelligence = useMemo(() => {
+    return analyzeAlgorithmExecution({ code, language, trace, currentStepIndex, reconstructed });
+  }, [code, language, trace, currentStepIndex, reconstructed]);
 
   // Step controls
   const handleTogglePlay = () => {
