@@ -32,10 +32,24 @@ const startupEnvCheck = validateStartupEnv(process.env);
 if (production && (!process.env.JWT_SECRET || secret.length < 32 || secret.includes('replace-this'))) {
   throw new Error('Set a strong JWT_SECRET before deploying.');
 }
+if (production && !startupEnvCheck.valid) {
+  throw new Error(`Invalid production environment configuration: ${startupEnvCheck.errors.join(' | ')}`);
+}
+if (!production && process.env.NODE_ENV !== 'test' && startupEnvCheck.warnings.length > 0) {
+  for (const warning of startupEnvCheck.warnings) {
+    console.warn(`[Env Config Warning] ${warning}`);
+  }
+}
 
-const appUrl = process.env.APP_URL || 'http://localhost:5173';
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
-const demoBilling = !stripe && !production && process.env.DEMO_BILLING !== 'false';
+const billingConfig = getBillingConfig();
+const appUrl = billingConfig.appUrl;
+const apiBaseUrl = billingConfig.apiBaseUrl;
+const demoBilling = billingConfig.demoBilling;
+
+if (production && billingConfig.razorpay.enabled && process.env.RAZORPAY_FAIL_FAST !== 'false') {
+  assertRazorpayConfig(process.env, { requireWebhookSecret: true });
+}
 
 const app = express();
 app.disable('x-powered-by');
@@ -43,9 +57,39 @@ app.disable('x-powered-by');
 // Security headers (Helmet)
 app.use(helmetMiddleware);
 
-// Stripe webhook requires raw body for signature verification before JSON parser
-app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), (req, res, next) => {
+// Initialize database/store & telemetry concurrently so HTTP port binds immediately and avoids Vite ECONNREFUSED
+let storageMode = 'initializing';
+let startupError = null;
+const storeReady = (async () => {
+  await initTelemetry();
+  const mode = await connectStore();
+  storageMode = mode;
+  setStorageMode(mode);
+  await saasStore.syncSubscriptionPlans(getPlansConfig().list);
+  return mode;
+})().catch((err) => {
+  startupError = err;
+  throw err;
+});
+
+app.use('/api', async (req, res, next) => {
+  if (startupError) {
+    return next(startupError);
+  }
+  try {
+    await storeReady;
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Webhooks require raw unparsed body for cryptographic HMAC signature verification before JSON parser
+app.post('/api/billing/webhook', webhookLimiter, express.raw({ type: 'application/json', limit: '64kb' }), (req, res, next) => {
   return handleWebhook(req, res, next, stripe);
+});
+app.post('/api/payments/webhook', webhookLimiter, express.raw({ type: 'application/json', limit: '64kb' }), (req, res, next) => {
+  return handleRazorpayWebhook(req, res, next);
 });
 
 // JSON body parsing and Cookie parsing
