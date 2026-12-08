@@ -25,5 +25,19 @@ export const centralizedErrorHandler = (error, req, res, next) => {
       ? 'This email is already registered.'
       : (error.message || 'An unexpected error occurred.');
 
-  res.status(status).json({ error: message });
+  const body = { success: false, error: message };
+  if (typeof error.code === 'string' && (status < 500 || error.expose)) {
+    body.code = error.code;
+  }
+  if (error.category && (status < 500 || error.expose)) {
+    body.category = error.category;
+  }
+  if (typeof error.retryable === 'boolean' && (status < 500 || error.expose)) {
+    body.retryable = error.retryable;
+  }
+  if (error.rejectedParam && (status < 500 || error.expose)) {
+    body.rejectedParam = error.rejectedParam;
+  }
+
+  res.status(status).json(body);
 };
