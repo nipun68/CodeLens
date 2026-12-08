@@ -693,6 +693,7 @@ export class AIService {
     tier = 'free',
     temperature = 0.3,
     maxOutputTokens = null,
+    reasoningEffort = null,
     responseFormat = null,
     tools = null,
     toolChoice = null,
@@ -735,6 +736,9 @@ export class AIService {
 
     const { mode, url, headers } = resolveFoundryRequest(cfg);
     const profile = getInitialCapabilityProfile(cfg);
+    if (!profile.omitReasoningEffort && reasoningEffort && ALLOWED_REASONING_EFFORTS.has(reasoningEffort)) {
+      profile.reasoningEffort = reasoningEffort;
+    }
     let adaptedParameters = false;
     let effectiveMaxTokens = requestedMaxTokens;
 

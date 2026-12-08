@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { difficulties, experienceLevels, interviewTopics } from '../services/interviewQuestions.js';
+import { ADAPTIVE_DIFFICULTIES, INTERVIEW_MODES, INTERVIEW_TYPE_IDS } from '../services/interviewTypes.js';
 
 const { Schema } = mongoose;
 const optionIndex = { type: Number, min: 0, max: 2, validate: Number.isInteger };
@@ -24,7 +25,9 @@ const codingResult = new Schema({
 
 const turn = new Schema({
   kind: { type: String, enum: ['conceptual', 'coding'], default: 'conceptual' },
+  subType: String,
   topic: String, difficulty: String, prompt: String, probe: String,
+  targetProject: String,
   problemId: String,
   problemVersion: Number,
   // No raw transcript: a question-bound digest identifies identical retries.
@@ -34,6 +37,7 @@ const turn = new Schema({
   assessment: new Schema({
     correctness: Number, depth: Number, reasoning: Number, clarity: Number,
     complexity: Number, readability: Number, optimization: Number,
+    scores: { type: Map, of: Number },
     strength: String, weakness: String, correction: String, recommendation: String, probe: String
   }, { _id: false })
 });
@@ -42,19 +46,29 @@ const schema = new Schema({
   userId: { type: String, ref: 'Account', required: true },
   requestKey: { type: String, select: false },
   experienceLevel: { type: String, required: true, enum: experienceLevels },
-  difficulty: { type: String, required: true, enum: difficulties },
+  difficulty: { type: String, required: true, enum: ADAPTIVE_DIFFICULTIES },
   durationMinutes: { type: Number, required: true, min: 5, max: 120, validate: Number.isInteger },
   status: { type: String, enum: ['in_progress', 'completed'], default: 'in_progress' },
   questions: { type: [question], default: undefined, validate: qs => qs.length > 0 && qs.length <= interviewTopics.length },
   mode: { type: String, enum: ['adaptive'] },
+  interviewMode: { type: String, enum: INTERVIEW_MODES, default: 'topic' },
+  interviewType: { type: String, enum: INTERVIEW_TYPE_IDS, default: 'technical' },
   includeCoding: { type: Boolean, default: false },
   role: String,
+  customRole: String,
+  targetCompany: String,
+  resumeProfileId: { type: String, default: null },
+  blueprint: { type: Schema.Types.Mixed, default: undefined },
   topics: { type: [String], default: undefined },
   turns: { type: [turn], default: undefined },
   revision: { type: Number, default: 0 },
   lease: new Schema({ token: String, until: Date }, { _id: false }),
   report: new Schema({
     answered: Number, plannedQuestions: Number, score: Number,
+    interviewMode: String,
+    interviewType: String,
+    targetRole: String,
+    targetCompany: String,
     completionReason: String,
     scoreBreakdown: String,
     dimensions: { type: Map, of: Number },
@@ -69,11 +83,13 @@ const schema = new Schema({
     }, { _id: false }),
     questionFeedback: [new Schema({
       kind: String,
+      subType: String,
       topic: String,
       difficulty: String,
       prompt: String,
       answered: Boolean,
       score: Number,
+      dimensions: { type: Map, of: Number },
       codingResult,
       approachSummary: String,
       strength: String,
@@ -81,6 +97,17 @@ const schema = new Schema({
       correction: String,
       recommendation: String
     }, { _id: false })],
+    resumeUnderstanding: new Schema({
+      assessedTurns: Number,
+      ownershipScore: Number,
+      projectsDiscussed: [String],
+      summary: String
+    }, { _id: false }),
+    jdGapAnalysis: new Schema({
+      matchedSkills: [String],
+      gapSkills: [String],
+      recommendation: String
+    }, { _id: false }),
     learningResources: [new Schema({
       title: String,
       description: String,
@@ -163,3 +190,54 @@ schema.index({ userId: 1, requestKey: 1 }, { unique: true, partialFilterExpressi
 schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const InterviewSession = mongoose.models.PremiumInterviewSession || mongoose.model('PremiumInterviewSession', schema);
+
+const resumeProfileSchema = new Schema({
+  userId: { type: String, ref: 'Account', required: true },
+  fileName: { type: String, required: true },
+  fileType: { type: String, enum: ['pdf', 'docx'], required: true },
+  fileSizeBytes: { type: Number, required: true, min: 1 },
+  fileSha256: { type: String, required: true },
+  consentAccepted: { type: Boolean, required: true, default: false },
+  consentAt: { type: Date, required: true },
+  editedByUser: { type: Boolean, default: false },
+  usage: new Schema({
+    inputTokens: Number,
+    outputTokens: Number,
+    totalTokens: Number,
+    latencyMs: Number
+  }, { _id: false }),
+  profile: {
+    headline: String,
+    experienceSummary: new Schema({
+      yearsEstimate: Number,
+      levelSignal: { type: String, enum: experienceLevels, default: 'intermediate' },
+      inferred: Boolean
+    }, { _id: false }),
+    education: [new Schema({
+      degree: String, field: String, yearOrStatus: String, sourceEvidence: String, inferred: Boolean
+    }, { _id: false })],
+    skills: [new Schema({
+      name: String, category: String, sourceEvidence: String, inferred: Boolean
+    }, { _id: false })],
+    projects: [new Schema({
+      title: String, stack: [String], summary: String, contribution: String, outcome: String, sourceEvidence: String, inferred: Boolean
+    }, { _id: false })],
+    experience: [new Schema({
+      roleTitle: String, domain: String, duration: String, highlights: [String], sourceEvidence: String, inferred: Boolean
+    }, { _id: false })],
+    achievements: [new Schema({
+      text: String, sourceEvidence: String, inferred: Boolean
+    }, { _id: false })],
+    certifications: [new Schema({
+      name: String, issuer: String, sourceEvidence: String, inferred: Boolean
+    }, { _id: false })],
+    confidenceNotes: String
+  },
+  expiresAt: { type: Date, required: true }
+}, { timestamps: true, collection: 'interview_resume_profiles' });
+
+resumeProfileSchema.index({ userId: 1, _id: -1 });
+resumeProfileSchema.index({ userId: 1, fileSha256: 1 }, { unique: true });
+resumeProfileSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export const ResumeProfile = mongoose.models.InterviewResumeProfile || mongoose.model('InterviewResumeProfile', resumeProfileSchema);

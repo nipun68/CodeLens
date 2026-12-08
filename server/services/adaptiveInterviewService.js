@@ -20,13 +20,21 @@ function formatActiveQuestion(turn) {
     return {
       id: turn._id,
       kind: 'coding',
+      subType: turn.subType || 'coding',
       topic: turn.topic,
       difficulty: turn.difficulty,
       prompt: turn.prompt,
       problem: publicCodingProblem(problem)
     };
   }
-  return { id: turn._id, kind: 'conceptual', topic: turn.topic, prompt: turn.prompt };
+  return {
+    id: turn._id,
+    kind: 'conceptual',
+    subType: turn.subType || 'technical',
+    ...(turn.targetProject && { targetProject: turn.targetProject }),
+    topic: turn.topic,
+    prompt: turn.prompt
+  };
 }
 
 export function adaptiveDetail(s) {
@@ -37,7 +45,15 @@ export function adaptiveDetail(s) {
     ? publicProctoringSummary(s.proctoring)
     : undefined;
   return {
-    id: s._id, mode: s.mode, includeCoding: Boolean(s.includeCoding), role: s.role, topics: s.topics, experienceLevel: s.experienceLevel,
+    id: s._id, mode: s.mode,
+    interviewMode: s.interviewMode || 'topic',
+    interviewType: s.interviewType || 'technical',
+    includeCoding: Boolean(s.includeCoding),
+    role: s.role,
+    ...(s.customRole && { customRole: s.customRole }),
+    ...(s.targetCompany && { targetCompany: s.targetCompany }),
+    ...(s.resumeProfileId && { hasResume: true }),
+    topics: s.topics, experienceLevel: s.experienceLevel,
     difficulty: s.difficulty, durationMinutes: s.durationMinutes, status: s.status, deadline: s.deadline,
     answered: s.answerRevision, lastQuestionId: last?._id ?? null,
     state: ended ? 'completed' : finished(s) ? 'ready_to_complete' : current ? 'awaiting_answer' : 'awaiting_question',
@@ -121,6 +137,7 @@ export async function nextQuestion(s, afterId) {
       $push: {
         turns: {
           kind: 'coding',
+          subType: plan.subType || 'coding',
           topic: plan.topic,
           difficulty: plan.difficulty,
           probe: null,
