@@ -120,3 +120,125 @@ export async function auditRagIndex({
   if (!cfg.enabled || !cfg.configured) {
     return {
       ok: false,
+      reason: !cfg.enabled ? 'disabled' : 'misconfigured',
+      indexName: cfg.indexName,
+      counts: { totalRecords: 0, expectedRecords, uniqueParentCount: 0, uniqueTitleCount: 0 },
+      missingOrInvalid: getRagDiagnostics(env).missingOrInvalid,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  const ragClient = client || getSharedRagClient({ env, fetchImpl, tokenProvider });
+  const indexMeta = await ragClient.inspectIndex({ signal });
+
+  const allDocs = [];
+  let totalCount = null;
+  let skip = 0;
+  const safePageSize = Math.min(200, Math.max(10, Number(pageSize) || 100));
+
+  while (allDocs.length < 1000) {
+    const page = await ragClient.listIndexDocuments({ top: safePageSize, skip, signal });
+    if (totalCount === null) totalCount = page.totalCount;
+    const batch = Array.isArray(page.documents) ? page.documents : [];
+    if (batch.length === 0) break;
+    allDocs.push(...batch);
+    skip += batch.length;
+    if (totalCount !== null && allDocs.length >= totalCount) break;
+    if (batch.length < safePageSize) break;
+  }
+
+  const seenChunkIds = new Set();
+  const seenFingerprints = new Set();
+  const uniqueParents = new Set();
+  const uniqueTitles = new Set();
+  const documentsByTitle = {};
+
+  const missingTitleIds = [];
+  const missingParentIds = [];
+  const missingChunkIds = [];
+  const emptyContentIds = [];
+  const duplicateChunkIds = [];
+  const duplicateContentIds = [];
+  const undersizedChunkIds = [];
+  const oversizedChunkIds = [];
+  const tokenLengths = [];
+
+  for (let i = 0; i < allDocs.length; i += 1) {
+    const doc = allDocs[i] || {};
+    const chunkId = String(doc[cfg.fields.idField] || '').trim();
+    const parentId = String(doc[cfg.fields.parentIdField] || '').trim();
+    const title = String(doc[cfg.fields.titleField] || '').trim();
+    const content = String(doc[cfg.fields.contentField] || '').trim();
+    const refId = chunkId || `row-${i + 1}`;
+
+    if (!chunkId) missingChunkIds.push(refId);
+    else if (seenChunkIds.has(chunkId)) duplicateChunkIds.push(chunkId);
+    else seenChunkIds.add(chunkId);
+
+    if (!title) missingTitleIds.push(refId);
+    else {
+      uniqueTitles.add(title);
+      documentsByTitle[title] = (documentsByTitle[title] || 0) + 1;
+    }
+
+    if (!parentId) missingParentIds.push(refId);
+    else uniqueParents.add(parentId);
+
+    if (!content) {
+      emptyContentIds.push(refId);
+      tokenLengths.push(0);
+      continue;
+    }
+
+    const fingerprint = content.toLowerCase().replace(/\s+/g, ' ').slice(0, 220);
+    if (seenFingerprints.has(fingerprint)) duplicateContentIds.push(refId);
+    else seenFingerprints.add(fingerprint);
+
+    const tokens = estimateTokens(content);
+    tokenLengths.push(tokens);
+    if (tokens < 40) undersizedChunkIds.push(refId);
+    if (tokens > 900) oversizedChunkIds.push(refId);
+  }
+
+  const totalTokens = tokenLengths.reduce((acc, n) => acc + n, 0);
+  const totalRecords = allDocs.length;
+  const minTokens = tokenLengths.length ? Math.min(...tokenLengths) : 0;
+  const maxTokens = tokenLengths.length ? Math.max(...tokenLengths) : 0;
+  const avgTokens = tokenLengths.length ? Math.round(totalTokens / tokenLengths.length) : 0;
+
+  return {
+    ok: totalRecords > 0 && missingChunkIds.length === 0 && emptyContentIds.length === 0 && duplicateChunkIds.length === 0,
+    reason: 'audited',
+    indexMeta,
+    expectedCountMatched: totalRecords === expectedRecords,
+    counts: {
+      reportedTotalCount: totalCount ?? totalRecords,
+      totalRecords,
+      expectedRecords,
+      uniqueParentCount: uniqueParents.size,
+      uniqueTitleCount: uniqueTitles.size
+    },
+    chunkStats: {
+      minTokens,
+      maxTokens,
+      avgTokens,
+      undersizedCount: undersizedChunkIds.length,
+      oversizedCount: oversizedChunkIds.length,
+      undersizedSampleIds: undersizedChunkIds.slice(0, 10),
+      oversizedSampleIds: oversizedChunkIds.slice(0, 10)
+    },
+    metadataQuality: {
+      missingTitleCount: missingTitleIds.length,
+      missingParentCount: missingParentIds.length,
+      missingChunkIdCount: missingChunkIds.length,
+      emptyContentCount: emptyContentIds.length,
+      duplicateChunkIdCount: duplicateChunkIds.length,
+      duplicateContentCount: duplicateContentIds.length,
+      missingTitleSampleIds: missingTitleIds.slice(0, 10),
+      missingParentSampleIds: missingParentIds.slice(0, 10),
+      duplicateContentSampleIds: duplicateContentIds.slice(0, 10)
+    },
+    documentsByTitle,
+    timestamp: new Date().toISOString()
+  };
+}
