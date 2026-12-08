@@ -772,6 +772,10 @@ select { background: var(--surface); color: var(--ink); border: 1px solid var(--
 .pro-card-top { display: flex; align-items: center; gap: 15px; }
 .recommended-badge { font: 7px var(--mono); color: #779274; padding: 6px 7px; border: 1px solid #cdddc9; border-radius: 6px; letter-spacing: .8px; }
 .pro-plan h2 > span { color: var(--green); font-size: 22px; margin-left: 12px; } .pro-plan .plan-eyebrow { color: var(--green); }
+.pro-max-plan { border-color: #8b7ad8; background: radial-gradient(ellipse at 100% 0%, #edeafc99, transparent 80%), var(--surface); }
+.pro-max-plan .pro-ribbon { background: linear-gradient(110deg, #5e4db2, #7c68d6); }
+.pro-max-plan .plan-eyebrow, .pro-max-plan h2 > span { color: #5e4db2; }
+.pro-max-plan .recommended-badge { color: #5e4db2; border-color: #cfc5f5; }
 .pricing-card > .billing-detail { font-size: 10px; margin-top: 8px; }
 .pro-plan .plan-price { margin-top: 23px; } .pro-plan > .btn { margin-top: 14px; }
 .pricing-orbit { height: 170px; width: 170px; border: 1px solid #a4c2a42e; position: absolute; bottom: -110px; right: -70px; border-radius: 50%; box-shadow: 0 0 0 23px #9ec09e08, 0 0 0 48px #9ec09e05; pointer-events: none; }
