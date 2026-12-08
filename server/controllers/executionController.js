@@ -130,10 +130,101 @@ export const executeCode = async (req, res) => {
       : null,
     debugger: {
       supported: Boolean(result.hasTrace),
-      type: result.hasTrace ? 'Instrumented Container Tracing' : 'Standard Runtime Execution',
+      type: result.hasTrace ? 'Instrumented Runtime Tracing' : 'Standard Runtime Execution',
       reason: result.hasTrace
-        ? 'Data-structure mutation operations and snapshots captured via CodeLens instrumentation wrappers.'
-        : 'Standard execution completed. Include CodeLens wrappers (e.g. from codelens import CodeLensQueue or #include "codelens.hpp") for container tracing.'
+        ? 'Runtime execution steps and data-structure transitions captured safely.'
+        : 'Standard execution completed. Switch to Trace mode or use CodeLens wrappers for step-by-step instrumentation.'
     }
+  });
+};
+
+export const compareExecutionPerformance = async (req, res) => {
+  const account = req.accountId ? await getAccount(req.accountId) : null;
+  if (!account) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+  try {
+    await requireFeatureEntitlement(account, 'aiPerformanceAnalysis', 'pro');
+  } catch (err) {
+    if (err.code === 'FEATURE_LOCKED') {
+      return res.status(403).json({
+        error: err.message,
+        code: err.code,
+        feature: err.feature,
+        currentPlan: err.currentPlan,
+        subscriptionStatus: err.subscriptionStatus,
+        requiredPlan: err.requiredPlan,
+        upgradeUrl: err.upgradeUrl || '/#subscription'
+      });
+    }
+    throw err;
+  }
+
+  const { originalCode, optimizedCode, language, stdin = '' } = req.body || {};
+  if (!['python', 'java', 'javascript', 'cpp'].includes(language)) {
+    fail('Choose Python, JavaScript, Java, or C++.');
+  }
+  if (typeof originalCode !== 'string' || !originalCode.trim() || originalCode.length > 30000) {
+    fail('Original code must contain 1–30,000 characters.');
+  }
+  if (typeof optimizedCode !== 'string' || !optimizedCode.trim() || optimizedCode.length > 30000) {
+    fail('Optimized code must contain 1–30,000 characters.');
+  }
+  if (typeof stdin !== 'string' || stdin.length > 10000) {
+    fail('Standard input must be no larger than 10,000 characters.');
+  }
+
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  const timeoutMs = Number(process.env.EXECUTION_TIMEOUT_MS) || 45000;
+  const originalResult = await executeWithJudge0({
+    source: originalCode,
+    stdin,
+    language,
+    mode: 'run',
+    signal: controller.signal,
+    timeoutMs
+  });
+  if (controller.signal.aborted) return;
+
+  const optimizedResult = await executeWithJudge0({
+    source: optimizedCode,
+    stdin,
+    language,
+    mode: 'run',
+    signal: controller.signal,
+    timeoutMs
+  });
+  if (controller.signal.aborted) return;
+
+  const summarizeRun = (r) => ({
+    status: r.status,
+    exitCode: r.exitCode,
+    timeSeconds: r.time !== null && r.time !== undefined ? Number(r.time) : null,
+    memoryKb: r.memory !== null && r.memory !== undefined ? Number(r.memory) : null,
+    stdout: r.stdout || '',
+    stderr: r.stderr || '',
+    compileOutput: r.compileOutput || null
+  });
+
+  const orig = summarizeRun(originalResult);
+  const opt = summarizeRun(optimizedResult);
+  const outputsMatch = orig.exitCode === 0 && opt.exitCode === 0 && orig.stdout.trim() === opt.stdout.trim();
+  const speedupRatio = orig.timeSeconds && opt.timeSeconds && opt.timeSeconds > 0
+    ? Number((orig.timeSeconds / opt.timeSeconds).toFixed(2))
+    : null;
+
+  res.set('Cache-Control', 'no-store').json({
+    success: true,
+    measurementType: 'sandbox_measured',
+    runtimeVersion: RUNTIME_VERSIONS[language] || language,
+    language,
+    original: orig,
+    optimized: opt,
+    outputsMatch,
+    speedupRatio
   });
 };
