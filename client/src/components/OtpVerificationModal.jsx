@@ -6,11 +6,13 @@ import { api } from '../api.js';
 export default function OtpVerificationModal({
   email,
   maskedEmail,
+  purpose = 'registration',
   onClose,
   onSuccess,
   onChangeEmail,
   notify
 }) {
+  const isLoginOtp = purpose === 'login';
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
   const [cooldown, setCooldown] = useState(60);
   const [busy, setBusy] = useState(false);
@@ -90,11 +92,17 @@ export default function OtpVerificationModal({
     try {
       const res = await api('/auth/verify-otp', {
         method: 'POST',
-        body: { email, otp: fullOtp }
+        body: { email, otp: fullOtp, purpose }
       });
 
-      setSuccessMsg('Email verified successfully! Opening your workspace…');
-      if (notify) notify('Email verified. Welcome to CodeLens!', 'success');
+      setSuccessMsg(
+        isLoginOtp
+          ? 'Sign-in verified! Opening your workspace…'
+          : 'Email verified successfully! Opening your workspace…'
+      );
+      if (notify) {
+        notify(isLoginOtp ? 'Sign-in verified. Welcome back!' : 'Email verified. Welcome to CodeLens!', 'success');
+      }
       setTimeout(() => {
         if (onSuccess) onSuccess(res.account);
         onClose();
@@ -115,7 +123,7 @@ export default function OtpVerificationModal({
     try {
       const res = await api('/auth/resend-otp', {
         method: 'POST',
-        body: { email }
+        body: { email, purpose }
       });
       setCooldown(res.resendCooldown || 60);
       setDigits(['', '', '', '', '', '']);
@@ -131,8 +139,10 @@ export default function OtpVerificationModal({
 
   return (
     <Modal
-      title="Verify your email address"
-      subtitle="Enter the 6-digit verification code sent to your inbox."
+      title={isLoginOtp ? 'Verify your sign-in' : 'Verify your email address'}
+      subtitle={isLoginOtp
+        ? 'Enter the 6-digit verification code sent to your inbox to finish signing in.'
+        : 'Enter the 6-digit verification code sent to your inbox.'}
       onClose={onClose}
     >
       <div className="otp-modal-container">
@@ -224,7 +234,7 @@ export default function OtpVerificationModal({
               disabled={fullOtp.length !== 6 || busy}
               icon={ArrowRight}
             >
-              Verify Email
+              {isLoginOtp ? 'Verify & Sign in' : 'Verify Email'}
             </Button>
           </div>
 
