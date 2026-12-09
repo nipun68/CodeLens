@@ -56,6 +56,10 @@ test('End-to-end API workflows, persistence, plan limits, and account isolation'
   await t.test('Snippet CRUD protects one user from another', async () => {
     const created = await alice('/snippets', 'POST', { title: 'My utility', code: 'const x = 1;', language: 'javascript', tags: ['utility'] });
     assert.equal(created.status, 201); snippetId = created.data.snippets[0].id;
+    assert.equal((await bob(`/snippets/${snippetId}`, 'PATCH', { title: 'Stolen' })).status, 404);
+    const renamed = await alice(`/snippets/${snippetId}`, 'PATCH', { title: 'Renamed utility', tags: ['renamed'] });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.data.snippets.find(s => s.id === snippetId)?.title, 'Renamed utility');
     assert.equal((await bob(`/snippets/${snippetId}`, 'DELETE')).status, 404);
     assert.equal((await alice('/session')).data.snippets.some(s => s.id === snippetId), true);
   });
