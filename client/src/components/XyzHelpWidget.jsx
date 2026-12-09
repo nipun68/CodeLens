@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { MessageSquare, X, Send, Trash2, RotateCcw, Sparkles, AlertCircle, BookOpen, GripHorizontal } from 'lucide-react';
+import { MessageSquare, X, Send, Trash2, RotateCcw, AlertCircle, BookOpen, GripHorizontal, Code2 } from 'lucide-react';
 import { api } from '../api.js';
-import AiUsageIndicator from './AiUsageIndicator.jsx';
 
 const POS_STORAGE_KEY = 'codelens-xyz-position';
 const VIEWPORT_MARGIN = 10;
@@ -48,7 +47,6 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
   const [quota, setQuota] = useState(account?.entitlements?.aiQuota?.xyz || null);
   const [position, setPosition] = useState(() => loadSavedPosition());
   const [isDragging, setIsDragging] = useState(false);
-  const [ragStatus, setRagStatus] = useState(null);
 
   const rootRef = useRef(null);
   const bodyRef = useRef(null);
@@ -254,7 +252,6 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
-    api('/rag/status').then(setRagStatus).catch(() => {});
     api('/ai/xyz/conversations')
       .then(data => {
         if (data.quota) setQuota(data.quota);
@@ -279,6 +276,18 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [open, closePanel]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDownOutside = (e) => {
+      if (dragSessionRef.current?.moved) return;
+      if (rootRef.current && e.target instanceof Node && !rootRef.current.contains(e.target)) {
+        closePanel();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside);
   }, [open, closePanel]);
 
   const sendMessage = async (textToSend) => {
@@ -318,7 +327,7 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
       setMessages(prev => prev.filter(m => m.id !== optimisticUser.id));
       setLastFailedPrompt(trimmed);
       if (err.quota) setQuota(err.quota);
-      setError(err.message || 'XYZ could not respond right now.');
+      setError(err.message || 'LensAI could not respond right now.');
     } finally {
       setBusy(false);
     }
@@ -359,22 +368,26 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
           className="xyz-panel"
           role="dialog"
           aria-modal="false"
-          aria-label="XYZ Website Help Assistant"
+          aria-label="LensAI CodeLens Assistant"
         >
           <header
             className="xyz-panel-header"
             onPointerDown={startDrag}
             onDoubleClick={resetPosition}
-            title="Drag to move XYZ anywhere on screen (double-click to reset)"
+            title="Drag to move LensAI anywhere on screen (double-click to reset)"
           >
             <div className="xyz-panel-brand">
               <span className="xyz-drag-grip" aria-hidden="true">
                 <GripHorizontal size={15} />
               </span>
-              <span className="xyz-avatar" aria-hidden="true">XYZ</span>
+              <span className="xyz-avatar" aria-hidden="true">
+                <Code2 size={17} />
+              </span>
               <div>
-                <h3>XYZ · CodeLens Help</h3>
-                <p>Product guide, billing &amp; troubleshooting</p>
+                <h3>
+                  LensAI <span className="status-dot" aria-hidden="true" />
+                </h3>
+                <p>CodeLens guide &amp; troubleshooting</p>
               </div>
             </div>
             <div className="xyz-panel-actions">
@@ -382,7 +395,7 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
                 type="button"
                 className="icon-btn"
                 onClick={handleClear}
-                aria-label="Clear XYZ chat"
+                aria-label="Clear LensAI chat"
                 title="Clear chat"
                 disabled={busy || messages.length === 0}
               >
@@ -392,33 +405,17 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
                 type="button"
                 className="icon-btn"
                 onClick={closePanel}
-                aria-label="Close XYZ Help Assistant"
+                aria-label="Close LensAI Assistant"
               >
                 <X size={18} />
               </button>
             </div>
           </header>
 
-          {quota && (
-            <div className="xyz-quota-bar">
-              <AiUsageIndicator
-                quota={quota}
-                plan={account?.subscription?.plan || 'free'}
-                label="XYZ Help"
-                compact
-                onUpgrade={() => { setOpen(false); navigate?.('subscription'); }}
-              />
-            </div>
-          )}
-
           <div className="xyz-messages" ref={bodyRef} aria-live="polite">
             {messages.length === 0 && (
-              <div className="xyz-welcome">
-                <div className="xyz-welcome-badge">
-                  <Sparkles size={15} /> {ragStatus?.configured ? 'Azure AI Search RAG Active' : 'Grounded in CodeLens Docs'}
-                </div>
-                <h4>Hi! I’m XYZ, your CodeLens assistant.</h4>
-                <p>Ask me about code execution, data-structure visualizers, Free vs Pro vs Pro Max plans, Razorpay payments, invoices, or account settings.</p>
+              <div className="xyz-empty-prompts">
+                <p className="xyz-empty-hint">Ask about execution, visualizers, plans, or billing.</p>
                 <div className="xyz-suggestions">
                   {SUGGESTED_QUESTIONS.map(q => (
                     <button key={q} type="button" className="xyz-suggestion-chip" onClick={() => sendMessage(q)}>
@@ -445,7 +442,7 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
 
             {busy && (
               <div className="xyz-msg xyz-msg-assistant">
-                <div className="xyz-msg-bubble xyz-typing">XYZ is checking CodeLens docs…</div>
+                <div className="xyz-msg-bubble xyz-typing">LensAI is checking CodeLens docs…</div>
               </div>
             )}
 
@@ -471,12 +468,12 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
               type="text"
               value={input}
               onChange={e => setInput(e.target.value)}
-              placeholder="Ask XYZ about CodeLens…"
-              aria-label="Message XYZ Help Assistant"
+              placeholder="Ask LensAI about CodeLens…"
+              aria-label="Message LensAI Assistant"
               maxLength={1500}
               disabled={busy}
             />
-            <button type="submit" className="xyz-send-btn" disabled={busy || !input.trim()} aria-label="Send message to XYZ">
+            <button type="submit" className="xyz-send-btn" disabled={busy || !input.trim()} aria-label="Send message to LensAI">
               <Send size={16} />
             </button>
           </form>
@@ -489,12 +486,12 @@ export default function XyzHelpWidget({ account, setAccount, navigate }) {
         onPointerDown={startDrag}
         onClick={toggleOpen}
         aria-expanded={open}
-        aria-label={open ? 'Hide XYZ Help Assistant' : 'Open XYZ Help Assistant'}
+        aria-label={open ? 'Hide LensAI Assistant' : 'Open LensAI Assistant'}
         title="Click to toggle · Drag to move anywhere on screen"
       >
         <GripHorizontal size={15} className="xyz-launcher-grip" aria-hidden="true" />
-        {open ? <X size={20} /> : <MessageSquare size={20} />}
-        <span>Ask XYZ</span>
+        {open ? <X size={18} /> : <MessageSquare size={18} />}
+        <span>Ask LensAI</span>
       </button>
     </div>
   );
