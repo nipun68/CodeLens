@@ -22,7 +22,7 @@ function isLocalUrl(url) {
 }
 
 /**
- * Builds the transactional invoice email in CodeLens navy + white + emerald palette.
+ * Builds the transactional invoice email in the CodeLens dark theme (#07090e / #10141c / #ff951f).
  */
 export function buildInvoiceEmailContent({ invoice, appUrl = '', websiteUrl = '', supportEmail = 'codelens044@gmail.com', production = process.env.NODE_ENV === 'production' }) {
   const safeAppUrl = String(appUrl || '').replace(/\/+$/, '');
@@ -45,76 +45,91 @@ export function buildInvoiceEmailContent({ invoice, appUrl = '', websiteUrl = ''
     : 'Tax (GST N/A)';
 
   const subject = `Your CodeLens Invoice — ${invoice.invoiceNumber}`;
+  const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ff951f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:0 auto;"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
-<body style="margin:0;padding:24px;background:#f1f5f9;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+<body style="margin:0;padding:24px;background:#07090e;color:#f4f5f7;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#10141c;border:1px solid #303139;border-radius:12px;overflow:hidden;">
     <tr>
-      <td style="background:#0f172a;padding:20px 28px;border-bottom:4px solid #1f6f54;">
+      <td style="background:#07090e;padding:20px 28px;border-bottom:3px solid #ff951f;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
           <tr>
-            <td style="font-size:20px;font-weight:800;color:#ffffff;letter-spacing:-0.02em;">CodeLens</td>
-            <td align="right" style="font-size:12px;font-weight:700;color:#34d399;text-transform:uppercase;letter-spacing:0.06em;">Billing Invoice</td>
+            <td valign="middle">
+              <table role="presentation" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td width="40" height="40" align="center" valign="middle" style="width:40px;height:40px;background:#10141c;border:1.5px solid #ff951f;border-radius:6px;text-align:center;vertical-align:middle;">
+                    ${logoSvg}
+                  </td>
+                  <td style="padding-left:12px;vertical-align:middle;">
+                    <div style="font-size:20px;font-weight:700;color:#f4f5f7;letter-spacing:-0.03em;line-height:1.1;">CodeLens<span style="color:#ff951f;">.</span></div>
+                    <div style="font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9px;letter-spacing:2px;color:#c9ced8;margin-top:4px;text-transform:uppercase;">LEARN / DEBUG / SHIP</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+            <td align="right" valign="middle">
+              <span style="display:inline-block;padding:5px 10px;border-radius:999px;background:rgba(255,149,31,0.12);border:1px solid rgba(255,149,31,0.35);font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:700;color:#ff951f;text-transform:uppercase;letter-spacing:0.06em;">Billing Invoice</span>
+            </td>
           </tr>
         </table>
       </td>
     </tr>
     <tr>
       <td style="padding:28px;">
-        <p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#0f172a;">Hello ${escapeHtml(buyerName)},</p>
-        <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#334155;">
-          Thank you for subscribing to CodeLens! Please find attached your invoice for your <strong>${escapeHtml(planName)}</strong> subscription.
+        <p style="margin:0 0 12px;font-size:16px;font-weight:700;color:#f4f5f7;">Hello ${escapeHtml(buyerName)},</p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#c9ced8;">
+          Thank you for subscribing to CodeLens! Please find attached your invoice for your <strong style="color:#f4f5f7;">${escapeHtml(planName)}</strong> subscription.
         </p>
 
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin:0 0 20px;font-size:13px;color:#334155;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#101522;border:1px solid #303139;border-radius:8px;padding:16px;margin:0 0 20px;font-size:13px;color:#c9ced8;">
           <tr>
-            <td style="padding:5px 0;color:#64748b;">Invoice Number</td>
-            <td align="right" style="padding:5px 0;font-weight:700;color:#0f172a;">${escapeHtml(invoice.invoiceNumber)}</td>
+            <td style="padding:6px 0;color:#c9ced8;">Invoice Number</td>
+            <td align="right" style="padding:6px 0;font-weight:700;color:#f4f5f7;">${escapeHtml(invoice.invoiceNumber)}</td>
           </tr>
           <tr>
-            <td style="padding:5px 0;color:#64748b;">Issue Date</td>
-            <td align="right" style="padding:5px 0;color:#0f172a;">${escapeHtml(issueDate)}</td>
+            <td style="padding:6px 0;color:#c9ced8;">Issue Date</td>
+            <td align="right" style="padding:6px 0;color:#f4f5f7;">${escapeHtml(issueDate)}</td>
           </tr>
           <tr>
-            <td style="padding:5px 0;color:#64748b;">Plan</td>
-            <td align="right" style="padding:5px 0;color:#0f172a;">${escapeHtml(planName)}</td>
+            <td style="padding:6px 0;color:#c9ced8;">Plan</td>
+            <td align="right" style="padding:6px 0;color:#f4f5f7;">${escapeHtml(planName)}</td>
           </tr>
           <tr>
-            <td style="padding:5px 0;color:#64748b;">Subscription Period</td>
-            <td align="right" style="padding:5px 0;color:#0f172a;">${escapeHtml(startDate)} to ${escapeHtml(endDate)}</td>
+            <td style="padding:6px 0;color:#c9ced8;">Subscription Period</td>
+            <td align="right" style="padding:6px 0;color:#f4f5f7;">${escapeHtml(startDate)} to ${escapeHtml(endDate)}</td>
           </tr>
           <tr>
-            <td style="padding:5px 0;color:#64748b;">Subtotal</td>
-            <td align="right" style="padding:5px 0;color:#0f172a;">${escapeHtml(subtotalFormatted)}</td>
+            <td style="padding:6px 0;color:#c9ced8;">Subtotal</td>
+            <td align="right" style="padding:6px 0;color:#f4f5f7;">${escapeHtml(subtotalFormatted)}</td>
           </tr>
           <tr>
-            <td style="padding:5px 0;color:#64748b;">${escapeHtml(taxLabel)}</td>
-            <td align="right" style="padding:5px 0;color:#0f172a;">${escapeHtml(taxFormatted)}</td>
+            <td style="padding:6px 0;color:#c9ced8;">${escapeHtml(taxLabel)}</td>
+            <td align="right" style="padding:6px 0;color:#f4f5f7;">${escapeHtml(taxFormatted)}</td>
           </tr>
           <tr>
-            <td style="padding:8px 0 4px;border-top:1px solid #e2e8f0;font-weight:700;color:#0f172a;">Amount Paid</td>
-            <td align="right" style="padding:8px 0 4px;border-top:1px solid #e2e8f0;font-size:15px;font-weight:800;color:#1f6f54;">${escapeHtml(amountFormatted)}</td>
+            <td style="padding:10px 0 6px;border-top:1px solid #303139;font-weight:700;color:#f4f5f7;">Amount Paid</td>
+            <td align="right" style="padding:10px 0 6px;border-top:1px solid #303139;font-size:15px;font-weight:800;color:#ff951f;">${escapeHtml(amountFormatted)}</td>
           </tr>
           <tr>
-            <td style="padding:4px 0;color:#64748b;">Razorpay Payment Ref</td>
-            <td align="right" style="padding:4px 0;font-family:monospace;font-size:12px;color:#0f172a;">${escapeHtml(invoice.razorpayPaymentId || invoice.paymentReference || invoice.orderId)}</td>
+            <td style="padding:5px 0;color:#c9ced8;">Razorpay Payment Ref</td>
+            <td align="right" style="padding:5px 0;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#edcd8c;">${escapeHtml(invoice.razorpayPaymentId || invoice.paymentReference || invoice.orderId)}</td>
           </tr>
         </table>
 
-        <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#475569;">
+        <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#c9ced8;">
           Your one-page A4 PDF invoice is attached to this email.${showBillingLink ? ' You can also access and download your invoices anytime in your Billing History dashboard.' : ''}
         </p>
 
-        ${showBillingLink ? `<p style="margin:0 0 22px;"><a href="${escapeHtml(billingUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:10px 18px;border-radius:6px;">Open Billing History</a></p>` : ''}
+        ${showBillingLink ? `<p style="margin:0 0 22px;"><a href="${escapeHtml(billingUrl)}" style="display:inline-block;background:#ff951f;color:#07090e;text-decoration:none;font-size:13px;font-weight:700;padding:11px 20px;border-radius:40px;">Open Billing History</a></p>` : ''}
 
-        <div style="background:#ecfdf5;border-left:4px solid #1f6f54;padding:12px 14px;border-radius:6px;margin:0 0 18px;">
-          <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#0f172a;">Thank you for choosing CodeLens!</p>
-          <p style="margin:0;font-size:12.5px;line-height:1.55;color:#334155;">We appreciate your trust in our platform and are committed to helping you write, analyze, and understand code more effectively.</p>
+        <div style="background:#101522;border:1px solid #303139;border-left:4px solid #ff951f;padding:14px 16px;border-radius:6px;margin:0 0 18px;">
+          <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#f4f5f7;">Thank you for choosing CodeLens!</p>
+          <p style="margin:0;font-size:12.5px;line-height:1.55;color:#c9ced8;">We appreciate your trust in our platform and are committed to helping you write, analyze, and understand code more effectively.</p>
         </div>
 
-        <p style="margin:0;padding-top:14px;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.6;color:#64748b;">
-          Need help? Our support team is here for you at <a href="mailto:${escapeHtml(supportEmail)}" style="color:#1f6f54;font-weight:600;text-decoration:none;">${escapeHtml(supportEmail)}</a>${showWebsiteLink ? ` · <a href="${escapeHtml(safeWebsiteUrl)}" style="color:#1f6f54;text-decoration:none;">${escapeHtml(safeWebsiteUrl)}</a>` : ''}.
+        <p style="margin:0;padding-top:14px;border-top:1px solid #303139;font-size:12px;line-height:1.6;color:#c9ced8;">
+          Need help? Our support team is here for you at <a href="mailto:${escapeHtml(supportEmail)}" style="color:#ff951f;font-weight:600;text-decoration:none;">${escapeHtml(supportEmail)}</a>${showWebsiteLink ? ` · <a href="${escapeHtml(safeWebsiteUrl)}" style="color:#ff951f;text-decoration:none;">${escapeHtml(safeWebsiteUrl)}</a>` : ''}.
         </p>
       </td>
     </tr>
