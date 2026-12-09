@@ -144,6 +144,9 @@ export default function StudioWorkspace({
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [snippetTitleInput, setSnippetTitleInput] = useState('');
+  const [snippetTagsInput, setSnippetTagsInput] = useState('');
   const saveTimeoutRef = useRef(null);
 
   // Clean up save status feedback timer on unmount
@@ -437,14 +440,31 @@ export default function StudioWorkspace({
     if (notify) notify(`Reset ${LANGUAGE_LABELS[language]} (${FILE_NAMES[language]}) to starter code and cleared execution state`, 'info');
   };
 
+  // Open save dialog so user can give the snippet a custom name
+  const handleSave = () => {
+    if (isSaving) return;
+    const defaultTitle = `${FILE_NAMES[language]} (${LANGUAGE_LABELS[language]})`;
+    setSnippetTitleInput(defaultTitle);
+    setSnippetTagsInput(`workspace, ${language}`);
+    setSaveModalOpen(true);
+  };
+
   // Save current editor code to LocalStorage and cloud Snippets library
-  const handleSave = async () => {
+  const confirmSaveSnippet = async (e) => {
+    if (e) e.preventDefault();
     if (isSaving) return;
 
     const codeToSave = code;
     const currentLang = language;
     const currentFilename = FILE_NAMES[currentLang];
+    const title = snippetTitleInput.trim() || `${currentFilename} (${LANGUAGE_LABELS[currentLang]})`;
+    const tags = snippetTagsInput
+      .split(',')
+      .map(t => t.trim().replace(/^#/, ''))
+      .filter(Boolean)
+      .slice(0, 5);
 
+    setSaveModalOpen(false);
     setIsSaving(true);
     setSaveStatus('saving');
 
@@ -465,24 +485,19 @@ export default function StudioWorkspace({
     let backendError = null;
 
     try {
-      const title = `${currentFilename} (${LANGUAGE_LABELS[currentLang]})`;
+      const payload = {
+        title,
+        code: codeToSave,
+        language: currentLang,
+        tags: tags.length ? tags : ['workspace', currentLang]
+      };
       if (mutate) {
-        await mutate('/snippets', {
-          title,
-          code: codeToSave,
-          language: currentLang,
-          tags: ['workspace', currentLang]
-        }, 'POST');
+        await mutate('/snippets', payload, 'POST');
         backendSaved = true;
       } else {
         await api('/snippets', {
           method: 'POST',
-          body: {
-            title,
-            code: codeToSave,
-            language: currentLang,
-            tags: ['workspace', currentLang]
-          }
+          body: payload
         });
         backendSaved = true;
       }
@@ -504,7 +519,7 @@ export default function StudioWorkspace({
     }, 2500);
 
     if (backendSaved) {
-      if (notify) notify(`Saved ${currentFilename} to workspace & cloud library!`, 'success');
+      if (notify) notify(`Saved "${title}" to your snippet library!`, 'success');
     } else {
       if (notify) notify(`Saved ${currentFilename} locally. ${backendError ? `(${backendError})` : ''}`, 'info');
     }
@@ -3061,6 +3076,52 @@ export default function StudioWorkspace({
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Save Snippet Modal */}
+      {saveModalOpen && (
+        <div className="studio-modal-backdrop" onClick={() => setSaveModalOpen(false)}>
+          <div className="studio-modal" onClick={e => e.stopPropagation()}>
+            <div className="studio-modal-head">
+              <h3>Save Snippet</h3>
+              <button className="studio-close-btn" onClick={() => setSaveModalOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={confirmSaveSnippet} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12.5px', color: 'var(--muted)' }}>
+                <span>Snippet name</span>
+                <input
+                  autoFocus
+                  required
+                  maxLength={100}
+                  value={snippetTitleInput}
+                  onFocus={e => e.target.select()}
+                  onChange={e => setSnippetTitleInput(e.target.value)}
+                  placeholder="e.g. Two Sum Solution"
+                  style={{ padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', background: 'var(--surface-soft)', color: 'var(--ink)', fontSize: '13.5px' }}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12.5px', color: 'var(--muted)' }}>
+                <span>Tags (comma-separated, optional)</span>
+                <input
+                  maxLength={140}
+                  value={snippetTagsInput}
+                  onChange={e => setSnippetTagsInput(e.target.value)}
+                  placeholder="workspace, arrays"
+                  style={{ padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', background: 'var(--surface-soft)', color: 'var(--ink)', fontSize: '13.5px' }}
+                />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <button type="button" className="ide-btn ide-btn-secondary" onClick={() => setSaveModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="ide-btn ide-btn-primary">
+                  <Save size={14} />
+                  <span>Save Snippet</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
