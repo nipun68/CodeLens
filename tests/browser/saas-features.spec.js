@@ -13,9 +13,9 @@ test.describe('CodeLens SaaS Features (XYZ, AI Mentor, Career Goal, Razorpay Bil
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
 
-    // 1. Open Workspace & verify floating XYZ Help Bot opens, drags across screen, and closes cleanly
+    // 1. Open Workspace & verify floating LensAI Help Assistant opens, drags across screen, and closes cleanly
     await page.goto('/#workspace');
-    const launcher = page.getByRole('button', { name: 'Open XYZ Help Assistant' });
+    const launcher = page.getByRole('button', { name: 'Open LensAI Assistant' });
     await expect(launcher).toBeVisible();
 
     // Drag closed launcher across the viewport without accidentally opening it
@@ -25,16 +25,16 @@ test.describe('CodeLens SaaS Features (XYZ, AI Mentor, Career Goal, Razorpay Bil
     await page.mouse.down();
     await page.mouse.move(60, 120, { steps: 8 });
     await page.mouse.up();
-    await expect(page.getByRole('dialog', { name: 'XYZ Website Help Assistant' })).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'LensAI CodeLens Assistant' })).toHaveCount(0);
     const movedLauncherBox = await launcher.boundingBox();
     expect(movedLauncherBox.x).toBeLessThan(initialLauncherBox.x - 40);
     expect(movedLauncherBox.y).toBeLessThan(initialLauncherBox.y - 40);
 
     // Click launcher to open, verify dialog, then drag open panel header back toward top-right
     await launcher.click();
-    const dialog = page.getByRole('dialog', { name: 'XYZ Website Help Assistant' });
+    const dialog = page.getByRole('dialog', { name: 'LensAI CodeLens Assistant' });
     await expect(dialog).toBeVisible();
-    await expect(page.getByText(/I’m XYZ, your CodeLens assistant/)).toBeVisible();
+    await expect(page.getByText(/Ask about execution, visualizers, plans, or billing/i)).toBeVisible();
 
     const header = dialog.locator('.xyz-panel-header');
     const initialHeaderBox = await header.boundingBox();
@@ -54,8 +54,8 @@ test.describe('CodeLens SaaS Features (XYZ, AI Mentor, Career Goal, Razorpay Bil
     }
     expect(movedHeaderBox.y).toBeGreaterThan(initialHeaderBox.y + 30);
 
-    await page.getByRole('button', { name: 'Close XYZ Help Assistant' }).click();
-    await expect(page.getByRole('dialog', { name: 'XYZ Website Help Assistant' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close LensAI Assistant' }).click();
+    await expect(page.getByRole('dialog', { name: 'LensAI CodeLens Assistant' })).toHaveCount(0);
 
     // 2. Navigate to AI Mentor & verify Usage Indicator + static inspection notice
     await goNav(page, 'AI Mentor');
