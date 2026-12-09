@@ -104,7 +104,7 @@ export async function reserveSharedAiQuotaSlot(accountOrId, assistantType = 'men
   if (!res.allowed) {
     const planLabel = formatPlanDisplayName(lifecycle.tier);
     const upgradeHint = lifecycle.tier === 'free'
-      ? `You have reached your Free plan limit of ${policy.limit} shared AI interactions across XYZ and AI Mentor (${period}). Upgrade to CodeLens Pro for higher allowances.`
+      ? `You have reached your Free plan limit of ${policy.limit} shared AI interactions across LensAI and AI Mentor (${period}). Upgrade to CodeLens Pro for higher allowances.`
       : `You have reached your ${planLabel} limit of ${policy.limit} shared AI interactions (${period}).`;
     const err = new Error(upgradeHint);
     err.status = 429;
