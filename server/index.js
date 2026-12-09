@@ -15,6 +15,7 @@ import { getPlansConfig } from './config/plans.js';
 import { getBillingConfig, assertRazorpayConfig } from './config/billingConfig.js';
 import { validateStartupEnv } from './config/envValidation.js';
 import { initTelemetry, getTelemetryStatus, telemetryService } from './services/telemetryService.js';
+import { startSubscriptionReminderScheduler } from './services/subscriptionReminderService.js';
 import {
   helmetMiddleware,
   corsSecurityMiddleware,
@@ -129,9 +130,14 @@ app.use(centralizedErrorHandler);
 const port = Number(process.env.PORT) || 3001;
 const server = app.listen(port);
 
+let reminderScheduler = null;
+
 server.on('listening', async () => {
   try {
     await storeReady;
+    if (process.env.NODE_ENV !== 'test') {
+      reminderScheduler = startSubscriptionReminderScheduler();
+    }
     const billingLabel = billingConfig.razorpay.configured
       ? `Razorpay (${billingConfig.razorpay.mode})`
       : stripe
@@ -163,6 +169,7 @@ server.on('error', error => {
 // Graceful process termination (SIGTERM, SIGINT)
 const gracefulShutdown = async (signal) => {
   console.log(`[Shutdown] Received ${signal}. Closing HTTP server gracefully...`);
+  reminderScheduler?.stop?.();
   server.close(async () => {
     console.log('[Shutdown] HTTP server closed.');
     try {
