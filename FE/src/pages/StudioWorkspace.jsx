@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   Play, Pause, SkipBack, SkipForward, ChevronLeft, ChevronRight, ChevronDown,
-  RotateCcw, Save, Search, Sun, Moon, HelpCircle, History,
+  RotateCcw, Save, Search, HelpCircle, History,
   Star, FileJson, CheckCircle2, Code2, Layers, Cpu, Check,
-  ArrowLeft, Terminal, Activity, Sparkles, BookOpen, FastForward,
+  ArrowLeft, Terminal, Activity, BookOpen, FastForward,
   AlertCircle, Clock, Copy, Circle, Zap, Minimize2, Maximize2, Lock
 } from 'lucide-react';
 import { traceBubbleSort, traceBinarySearch, traceJavaScriptCode, runJavaScriptCode, getLineComplexity } from '../tracer.js';
@@ -19,6 +19,7 @@ import {
 import { BUILTIN_TEMPLATES } from '../templates.js';
 import { Brand } from '../components.jsx';
 import { api } from '../api.js';
+import { getEditorSettings, insertTabIndentation, SETTINGS_CHANGED_EVENT } from '../utils/editorSettings.js';
 
 export const SPEED_OPTIONS = [
   { label: '0.5x', speed: 1200, title: 'Slow (1.2s / step)', desc: 'Slow' },
@@ -110,8 +111,7 @@ export const getSavedCode = (lang) => {
 export default function StudioWorkspace({
   onBack,
   onUpgrade,
-  theme,
-  setTheme,
+  editorSettings: propEditorSettings,
   notify,
   account,
   setAccount,
@@ -120,6 +120,18 @@ export default function StudioWorkspace({
   initialCode = null,
   initialLanguage = null
 }) {
+  const [liveSettings, setLiveSettings] = useState(() => propEditorSettings || getEditorSettings());
+  useEffect(() => {
+    if (propEditorSettings) setLiveSettings(propEditorSettings);
+  }, [propEditorSettings]);
+  useEffect(() => {
+    const onSettingsChanged = (e) => {
+      if (e?.detail) setLiveSettings(e.detail);
+      else setLiveSettings(getEditorSettings());
+    };
+    window.addEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+    return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, onSettingsChanged);
+  }, []);
   const [language, setLanguage] = useState(() => initialLanguage || 'javascript');
   const [codeCache, setCodeCache] = useState(() => ({
     javascript: initialCode || getSavedCode('javascript') || DEFAULT_CODE,
@@ -155,6 +167,26 @@ export default function StudioWorkspace({
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
   }, []);
+
+  // Auto-persist code draft locally when Auto-save is enabled in Settings
+  useEffect(() => {
+    if (!liveSettings.autoSave) return undefined;
+    const starter = STARTER_CODES[language] || DEFAULT_CODE;
+    if (code === starter && getSavedCode(language) === null) return undefined;
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(`codelens_saved_code_${language}`, JSON.stringify({
+          code,
+          language,
+          filename: FILE_NAMES[language],
+          savedAt: new Date().toISOString()
+        }));
+      } catch (err) {
+        console.warn('Auto-save failed:', err);
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [code, language, liveSettings.autoSave]);
 
   // Compute whether the current editor has unsaved changes
   const isDirty = useMemo(() => {
@@ -993,15 +1025,16 @@ export default function StudioWorkspace({
   const handleTextareaKeyDown = (e) => {
     if (e.key === 'Tab') {
       e.preventDefault();
-      const start = e.target.selectionStart;
-      const end = e.target.selectionEnd;
-      const newCode = code.substring(0, start) + '  ' + code.substring(end);
-      setCode(newCode);
-      requestAnimationFrame(() => {
-        if (textareaRef.current) {
-          textareaRef.current.selectionStart = textareaRef.current.selectionEnd = start + 2;
-        }
-      });
+      insertTabIndentation(
+        e.target,
+        code,
+        (newCode) => {
+          setCode(newCode);
+          setCodeCache(prev => ({ ...prev, [language]: newCode }));
+          sourceVersionRef.current++;
+        },
+        liveSettings.tabSize
+      );
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       handleSave();
@@ -1084,7 +1117,7 @@ export default function StudioWorkspace({
   };
 
   return (
-    <div className="studio-viewport" data-theme={theme || 'dark'}>
+    <div className="studio-viewport" data-theme="dark">
       {/* Top Header Bar */}
       <header className="studio-topbar">
         <button 
@@ -1105,15 +1138,6 @@ export default function StudioWorkspace({
           <button className="studio-nav-btn" onClick={() => setHelpOpen(h => !h)} title="Help & Shortcuts">
             <HelpCircle size={16} />
             <span>Help</span>
-          </button>
-
-          <button 
-            className="studio-theme-toggle" 
-            onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')} 
-            aria-label="Toggle theme"
-            title="Toggle theme"
-          >
-            <Sun size={17} className="sun-icon" />
           </button>
 
           {onBack && (
@@ -1180,19 +1204,8 @@ export default function StudioWorkspace({
               )}
             </div>
 
-            {/* Action Group: AI Assist, Reset, Save, Run, Trace */}
+            {/* Action Group: Reset, Save, Run, Trace */}
             <div className="studio-toolbar-actions">
-              <button
-                type="button"
-                className={`ide-btn ide-btn-secondary ${activeTab === 'AI Assist' ? 'is-active' : ''}`}
-                onClick={() => setActiveTab('AI Assist')}
-                title="AI Code Explanation, Bug Finder & Pro Optimization"
-                aria-label="Open AI Assist"
-              >
-                <Sparkles size={14} className="text-lime" />
-                <span className="btn-label">AI Assist</span>
-              </button>
-
               <button
                 type="button"
                 className="ide-btn ide-btn-secondary ide-reset-btn"
