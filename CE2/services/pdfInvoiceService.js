@@ -5,20 +5,22 @@ import path from 'node:path';
 import { getBillingConfig } from '../config/billingConfig.js';
 
 const PALETTE = {
-  navy: '#0f172a',
-  slate: '#334155',
-  muted: '#64748b',
-  border: '#e2e8f0',
-  borderStrong: '#cbd5e1',
-  surface: '#f8fafc',
+  ground: '#07090e',
+  panel: '#10141c',
+  surface: '#101522',
+  ink: '#f4f5f7',
+  muted: '#c9ced8',
+  border: '#303139',
+  borderStrong: '#434654',
   white: '#ffffff',
-  accent: '#1f6f54',
-  accentSoft: '#ecfdf5',
-  accentText: '#166534',
-  warnSoft: '#fef2f2',
-  warnText: '#991b1b',
-  amberSoft: '#fffbeb',
-  amberText: '#92400e'
+  accent: '#ff951f',
+  accentSoft: '#261a0d',
+  accentText: '#ff951f',
+  value: '#edcd8c',
+  warnSoft: '#2b1318',
+  warnText: '#f87171',
+  amberSoft: '#241e12',
+  amberText: '#edcd8c'
 };
 
 /**
@@ -78,10 +80,28 @@ function formatDateIso(val) {
 
 function drawCodeLensLogo(doc, x, y) {
   doc.save();
-  doc.roundedRect(x, y, 26, 26, 5).fill(PALETTE.navy);
-  doc.circle(x + 13, y + 13, 8).lineWidth(1.8).stroke(PALETTE.accent);
-  doc.circle(x + 13, y + 13, 3.2).fill('#34d399');
+  // Rounded dark panel with CodeLens orange border (matches .brand-mark)
+  doc.roundedRect(x, y, 28, 28, 5).fillAndStroke(PALETTE.panel, PALETTE.accent);
+  // GitBranch vector icon in #ff951f
+  const sx = x + 5;
+  const sy = y + 4.5;
+  doc.lineWidth(1.8).lineCap('round').lineJoin('round').strokeColor(PALETTE.accent);
+  // Left vertical branch stem
+  doc.moveTo(sx + 5, sy + 2.5).lineTo(sx + 5, sy + 13.5).stroke();
+  // Curved merge/branch arm from top-right node to lower-left node
+  doc.moveTo(sx + 13.5, sy + 6.8)
+    .bezierCurveTo(sx + 13.5, sy + 11.2, sx + 9.2, sy + 13.5, sx + 5, sy + 13.5)
+    .stroke();
+  // Branch nodes
+  doc.circle(sx + 13.5, sy + 4.5, 2.3).lineWidth(1.6).fillAndStroke(PALETTE.panel, PALETTE.accent);
+  doc.circle(sx + 5, sy + 15.8, 2.3).lineWidth(1.6).fillAndStroke(PALETTE.panel, PALETTE.accent);
   doc.restore();
+}
+
+function paintDarkPageBase(doc, pageW, pageH) {
+  doc.rect(0, 0, pageW, pageH).fill(PALETTE.ground);
+  doc.rect(0, 0, pageW, 6).fill(PALETTE.panel);
+  doc.rect(0, 0, 155, 6).fill(PALETTE.accent);
 }
 
 function drawStatusBadge(doc, status, xRight, y) {
@@ -143,20 +163,24 @@ export function renderInvoicePdfBuffer(invoice) {
       const docTitle = isCreditNote ? 'CREDIT NOTE' : isTaxInvoice ? 'TAX INVOICE' : 'PAYMENT RECEIPT';
       const currency = String(invoice.currency || 'INR').toUpperCase();
 
-      // 1. Top navy + CodeLens emerald accent strip
-      doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
-      doc.rect(0, 0, 150, 6).fill(PALETTE.accent);
+      // 1. Dark project theme base + CodeLens orange accent strip
+      paintDarkPageBase(doc, pageW, pageH);
 
       // 2. Header band: Brand + Seller on left, Document title + Status + Metadata on right
       const headerTop = 22;
       drawCodeLensLogo(doc, marginX, headerTop);
 
-      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(14.5)
-        .text(truncateText(seller.businessName || 'CodeLens', 40), marginX + 34, headerTop + 1, { width: 225, lineBreak: false });
-      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
-        .text('Program Intelligence Platform', marginX + 34, headerTop + 17, { width: 225, lineBreak: false });
+      const brandTitle = truncateText(seller.businessName || 'CodeLens', 40);
+      doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(15)
+        .text(brandTitle, marginX + 36, headerTop + 1, { width: 225, lineBreak: false });
+      if (brandTitle === 'CodeLens') {
+        const dotX = marginX + 36 + doc.widthOfString('CodeLens') + 0.5;
+        doc.fillColor(PALETTE.accent).text('.', dotX, headerTop + 1, { lineBreak: false });
+      }
+      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(7.5)
+        .text('LEARN / DEBUG / SHIP', marginX + 36, headerTop + 18, { width: 225, lineBreak: false });
 
-      let sellerY = headerTop + 33;
+      let sellerY = headerTop + 34;
       const sellerLines = [];
       if (seller.businessLegalName && cleanText(seller.businessLegalName) !== cleanText(seller.businessName)) {
         sellerLines.push(truncateText(seller.businessLegalName, 64));
@@ -175,7 +199,7 @@ export function renderInvoicePdfBuffer(invoice) {
         sellerLines.push(`Web: ${truncateText(seller.websiteUrl, 55)}`);
       }
 
-      doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8);
+      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8);
       for (const line of sellerLines) {
         const h = doc.heightOfString(line, { width: 268 });
         doc.text(line, marginX, sellerY, { width: 268 });
@@ -183,7 +207,7 @@ export function renderInvoicePdfBuffer(invoice) {
       }
 
       // Right header column
-      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(15)
+      doc.fillColor(PALETTE.accent).font('Helvetica-Bold').fontSize(15)
         .text(docTitle, rightEdge - 220, headerTop, { width: 220, align: 'right', lineBreak: false });
       drawStatusBadge(doc, invoice.status || 'PAID', rightEdge, headerTop + 20);
 
@@ -200,7 +224,7 @@ export function renderInvoicePdfBuffer(invoice) {
       for (const [label, value] of metaRows) {
         doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
           .text(label, rightEdge - 225, metaY, { width: 82, align: 'right', lineBreak: false });
-        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.2)
+        doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(8.2)
           .text(truncateText(value, 34), rightEdge - 138, metaY, { width: 138, align: 'right', lineBreak: false });
         metaY += 13;
       }
@@ -253,21 +277,21 @@ export function renderInvoicePdfBuffer(invoice) {
       const cardH = Math.max(82, leftContentH + 6, rightContentH);
 
       // Paint both card backgrounds first
-      doc.roundedRect(leftCardX, cardsTop, colW, cardH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
-      doc.roundedRect(rightCardX, cardsTop, colW, cardH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+      doc.roundedRect(leftCardX, cardsTop, colW, cardH, 6).fillAndStroke(PALETTE.panel, PALETTE.border);
+      doc.roundedRect(rightCardX, cardsTop, colW, cardH, 6).fillAndStroke(PALETTE.panel, PALETTE.border);
 
       // Render left card content
       let curLeftY = cardsTop + 9;
-      doc.fillColor(PALETTE.muted).font('Helvetica-Bold').fontSize(7.5)
+      doc.fillColor(PALETTE.accent).font('Helvetica-Bold').fontSize(7.5)
         .text('BILLED TO', leftCardX + 11, curLeftY, { width: colW - 22, lineBreak: false });
       curLeftY += 12;
 
-      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(9.5);
+      doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(9.5);
       const bNameH = doc.heightOfString(buyerName, { width: colW - 22 });
       doc.text(buyerName, leftCardX + 11, curLeftY, { width: colW - 22 });
       curLeftY += bNameH + 2;
 
-      doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8.2);
+      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8.2);
       const bEmailH = doc.heightOfString(buyerEmail, { width: colW - 22 });
       doc.text(buyerEmail, leftCardX + 11, curLeftY, { width: colW - 22 });
       curLeftY += bEmailH + 2;
@@ -282,19 +306,19 @@ export function renderInvoicePdfBuffer(invoice) {
         curLeftY += 12;
       }
       if (buyerGstin) {
-        doc.fillColor(PALETTE.slate).text(`Customer GSTIN: ${buyerGstin}`, leftCardX + 11, curLeftY, { width: colW - 22, lineBreak: false });
+        doc.fillColor(PALETTE.value).text(`Customer GSTIN: ${buyerGstin}`, leftCardX + 11, curLeftY, { width: colW - 22, lineBreak: false });
       }
 
       // Render right card content
       let curRightY = cardsTop + 9;
-      doc.fillColor(PALETTE.muted).font('Helvetica-Bold').fontSize(7.5)
+      doc.fillColor(PALETTE.accent).font('Helvetica-Bold').fontSize(7.5)
         .text('PAYMENT DETAILS', rightCardX + 11, curRightY, { width: colW - 22, lineBreak: false });
       curRightY += 12;
 
       for (const [k, v] of paymentInfoRows) {
         doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
           .text(k, rightCardX + 11, curRightY, { width: 64, lineBreak: false });
-        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8)
+        doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(8)
           .text(v, rightCardX + 78, curRightY, { width: colW - 89, align: 'right', lineBreak: false });
         curRightY += 13;
       }
@@ -302,8 +326,8 @@ export function renderInvoicePdfBuffer(invoice) {
       // 4. Line Items Table
       let tableY = cardsTop + cardH + 14;
       const drawTableHeader = (yPos) => {
-        doc.roundedRect(marginX, yPos, contentW, 22, 4).fill(PALETTE.navy);
-        doc.fillColor(PALETTE.white).font('Helvetica-Bold').fontSize(7.8);
+        doc.roundedRect(marginX, yPos, contentW, 22, 4).fillAndStroke(PALETTE.surface, PALETTE.border);
+        doc.fillColor(PALETTE.value).font('Helvetica-Bold').fontSize(7.8);
         doc.text('DESCRIPTION', marginX + 10, yPos + 7, { width: 215, lineBreak: false });
         doc.text('PLAN / CYCLE', marginX + 230, yPos + 7, { width: 95, lineBreak: false });
         doc.text(isTaxInvoice ? 'SAC' : 'UNIT', marginX + 330, yPos + 7, { width: 52, lineBreak: false });
@@ -333,23 +357,23 @@ export function renderInvoicePdfBuffer(invoice) {
         // Only paginate if many items actually approach the bottom margin
         if (rowY + rowH > safeContentBottomY - 190) {
           doc.addPage();
-          doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+          paintDarkPageBase(doc, pageW, pageH);
           rowY = drawTableHeader(marginTop + 6);
         }
 
         if (idx % 2 === 1) {
-          doc.rect(marginX, rowY, contentW, rowH).fill(PALETTE.surface);
+          doc.rect(marginX, rowY, contentW, rowH).fill(PALETTE.panel);
         }
         doc.moveTo(marginX, rowY + rowH).lineTo(rightEdge, rowY + rowH).lineWidth(0.5).stroke(PALETTE.border);
 
         const textTop = rowY + 7;
-        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.6)
+        doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(8.6)
           .text(desc, marginX + 10, textTop, { width: 212 });
-        doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8.2)
+        doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8.2)
           .text(item.planName ? truncateText(`${item.planName}`, 28) : planLabel, marginX + 230, textTop, { width: 95, lineBreak: false });
         doc.text(item.sacCode || (isTaxInvoice ? (tax.sacCode || '998314') : 'Sub'), marginX + 330, textTop, { width: 52, lineBreak: false });
         doc.text(String(item.quantity ?? 1), marginX + 385, textTop, { width: 35, align: 'right', lineBreak: false });
-        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.6)
+        doc.fillColor(PALETTE.value).font('Helvetica-Bold').fontSize(8.6)
           .text(formatPdfMoney(item.amountMinor, currency), rightEdge - 105, textTop, { width: 95, align: 'right', lineBreak: false });
 
         rowY += rowH;
@@ -392,7 +416,7 @@ export function renderInvoicePdfBuffer(invoice) {
       const totalBlockH = totalRows.length * 16 + 60;
       if (summaryTop + totalBlockH > safeContentBottomY - 82) {
         doc.addPage();
-        doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+        paintDarkPageBase(doc, pageW, pageH);
         summaryTop = marginTop + 12;
       }
 
@@ -410,12 +434,12 @@ export function renderInvoicePdfBuffer(invoice) {
       const termsH = doc.heightOfString(termsText, { width: notesW - 20 });
       const notesBoxH = Math.max(82, 34 + taxNoteH + termsH + 10);
 
-      doc.roundedRect(notesX, summaryTop, notesW, notesBoxH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+      doc.roundedRect(notesX, summaryTop, notesW, notesBoxH, 6).fillAndStroke(PALETTE.panel, PALETTE.border);
       let ny = summaryTop + 9;
-      doc.fillColor(PALETTE.muted).font('Helvetica-Bold').fontSize(7.5)
+      doc.fillColor(PALETTE.accent).font('Helvetica-Bold').fontSize(7.5)
         .text('TAX & BILLING NOTES', notesX + 10, ny, { width: notesW - 20, lineBreak: false });
       ny += 12;
-      doc.fillColor(PALETTE.slate).font('Helvetica-Bold').fontSize(7.8)
+      doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(7.8)
         .text(taxNoteText, notesX + 10, ny, { width: notesW - 20 });
       ny += taxNoteH + 5;
       doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(7.6)
@@ -427,28 +451,28 @@ export function renderInvoicePdfBuffer(invoice) {
       let ty = summaryTop + 2;
 
       for (const row of totalRows) {
-        doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8.5)
+        doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8.5)
           .text(row.label, totalsX, ty, { width: 135, lineBreak: false });
-        doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(8.5)
+        doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(8.5)
           .text(row.value, rightEdge - 110, ty, { width: 110, align: 'right', lineBreak: false });
         ty += 16;
       }
 
       ty += 4;
-      // Highlighted Grand Total bar
-      doc.roundedRect(totalsX, ty, totalsW, 26, 5).fill(PALETTE.navy);
-      doc.fillColor(PALETTE.white).font('Helvetica-Bold').fontSize(9.5)
+      // Highlighted Grand Total bar (CodeLens accent orange with dark ink)
+      doc.roundedRect(totalsX, ty, totalsW, 26, 5).fill(PALETTE.accent);
+      doc.fillColor(PALETTE.ground).font('Helvetica-Bold').fontSize(9.5)
         .text(isCreditNote ? 'Credit Note Total' : 'Grand Total', totalsX + 10, ty + 7.5, { width: 120, lineBreak: false });
       doc.text(formatPdfMoney(invoice.totalMinor, currency), rightEdge - 122, ty + 7.5, { width: 112, align: 'right', lineBreak: false });
       ty += 30;
 
       // Paid / Balance Due sub-bar
       const isPaid = String(invoice.status || '').toUpperCase() === 'PAID';
-      const paidStripBg = isPaid ? PALETTE.accentSoft : PALETTE.surface;
-      const paidStripFg = isPaid ? PALETTE.accentText : PALETTE.slate;
+      const paidStripBg = isPaid ? PALETTE.accentSoft : PALETTE.panel;
+      const paidStripFg = isPaid ? PALETTE.value : PALETTE.muted;
       const paidAmount = isPaid ? invoice.totalMinor : 0;
       const balanceDue = isPaid ? 0 : (isCreditNote ? 0 : invoice.totalMinor);
-      doc.roundedRect(totalsX, ty, totalsW, 20, 4).fill(paidStripBg);
+      doc.roundedRect(totalsX, ty, totalsW, 20, 4).fillAndStroke(paidStripBg, PALETTE.border);
       doc.fillColor(paidStripFg).font('Helvetica-Bold').fontSize(7.8)
         .text(`Amount Paid: ${formatPdfMoney(paidAmount, currency)}`, totalsX + 8, ty + 6, { width: 125, lineBreak: false });
       doc.text(`Balance Due: ${formatPdfMoney(balanceDue, currency)}`, rightEdge - 118, ty + 6, { width: 110, align: 'right', lineBreak: false });
@@ -468,23 +492,23 @@ export function renderInvoicePdfBuffer(invoice) {
       let renderThanksY = thanksTop;
       if (renderThanksY + thanksBoxH > safeContentBottomY) {
         doc.addPage();
-        doc.rect(0, 0, pageW, 6).fill(PALETTE.navy);
+        paintDarkPageBase(doc, pageW, pageH);
         renderThanksY = marginTop + 12;
       }
 
-      doc.roundedRect(marginX, renderThanksY, contentW, thanksBoxH, 6).fillAndStroke(PALETTE.surface, PALETTE.border);
+      doc.roundedRect(marginX, renderThanksY, contentW, thanksBoxH, 6).fillAndStroke(PALETTE.panel, PALETTE.border);
       doc.rect(marginX, renderThanksY, 3.5, thanksBoxH).fill(PALETTE.accent);
 
-      doc.fillColor(PALETTE.navy).font('Helvetica-Bold').fontSize(9.2)
+      doc.fillColor(PALETTE.ink).font('Helvetica-Bold').fontSize(9.2)
         .text('Thank you for subscribing to CodeLens!', marginX + 14, renderThanksY + 9, { width: contentW - 28, lineBreak: false });
-      doc.fillColor(PALETTE.slate).font('Helvetica').fontSize(8)
+      doc.fillColor(PALETTE.muted).font('Helvetica').fontSize(8)
         .text(thanksBody, marginX + 14, renderThanksY + 23, { width: contentW - 28 });
 
       const contactLineY = renderThanksY + 23 + thanksBodyH + 6;
       const contactInfo = websiteUrl
         ? `Support: ${supportEmail}   |   Website: ${websiteUrl}   |   Need help? Our support team is here for you.`
         : `Support: ${supportEmail}   |   Need help? Our support team is here for you.`;
-      doc.fillColor(PALETTE.accentText).font('Helvetica-Bold').fontSize(7.8)
+      doc.fillColor(PALETTE.accent).font('Helvetica-Bold').fontSize(7.8)
         .text(contactInfo, marginX + 14, contactLineY, { width: contentW - 28, lineBreak: false });
 
       // 7. Stamp crisp single-line footer strictly above bottom margin on every page
