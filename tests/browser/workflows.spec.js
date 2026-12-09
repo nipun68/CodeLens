@@ -66,9 +66,8 @@ test('Core workflows work together and persist on desktop and mobile', async ({ 
   await page.getByRole('button', { name: 'Manage demo plan' }).click();
   await page.getByRole('button', { name: 'Return to Free' }).click();
   await expect(page.getByRole('heading', { name: 'You’re on the Free plan' })).toBeVisible();
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  await expect(page.getByRole('button', { name: /Switch to (light|dark) theme/i })).toHaveCount(0);
   await navigate(page, 'My progress');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Nikhil Builder', exact: true })).toBeVisible();

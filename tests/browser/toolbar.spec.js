@@ -386,20 +386,13 @@ test.describe('CodeLens IDE Toolbar & Reset/Save Functionality', () => {
     await expect(page.locator('.output-status-header')).toContainText('READY // NOT EXECUTED');
   });
 
-  test('Theme toggle preserves trace panel readability and styling', async ({ page }) => {
+  test('Dark-only mode preserves trace panel readability and styling', async ({ page }) => {
     await page.goto('/#studio');
     await page.waitForSelector('.studio-window-bar');
 
-    const themeToggle = page.locator('.studio-theme-toggle');
-    await expect(themeToggle).toBeVisible();
-
-    // Toggle theme to dark/light
-    await themeToggle.click();
-    const isDark = await page.evaluate(() => document.documentElement.getAttribute('data-theme') === 'dark');
-    expect(typeof isDark).toBe('boolean');
-
-    // Toggle back
-    await themeToggle.click();
+    await expect(page.locator('.studio-theme-toggle')).toHaveCount(0);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('.studio-viewport')).toHaveAttribute('data-theme', 'dark');
     await expect(page.locator('.studio-window-bar')).toBeVisible();
     await expect(page.locator('.studio-stepper-bar')).toBeVisible();
   });
