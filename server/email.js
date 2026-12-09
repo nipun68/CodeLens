@@ -153,10 +153,19 @@ export function clearSentEmailLog() {
 }
 
 /**
- * Email OTP for Registration
+ * Email OTP for Registration and Sign-in Verification
  */
-export async function sendOtpEmail({ to, name = 'Learner', otp }) {
-  const subject = `${otp} is your CodeLens verification code`;
+export async function sendOtpEmail({ to, name = 'Learner', otp, purpose = 'registration' }) {
+  const isLogin = purpose === 'login';
+  const subject = isLogin
+    ? `${otp} is your CodeLens sign-in code`
+    : `${otp} is your CodeLens verification code`;
+  const headingCopy = isLogin
+    ? 'To complete your sign-in to CodeLens, enter the following 6-digit one-time verification code:'
+    : 'Welcome to CodeLens. To complete your account registration and secure your workspace, enter the following 6-digit verification code:';
+  const disclaimerCopy = isLogin
+    ? 'If you did not attempt to sign in, please reset your password immediately.'
+    : 'If you did not initiate this registration, you can safely disregard this email.';
   const html = `
     <!DOCTYPE html>
     <html lang="en">
@@ -165,7 +174,7 @@ export async function sendOtpEmail({ to, name = 'Learner', otp }) {
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <meta name="color-scheme" content="dark">
       <meta name="supported-color-schemes" content="dark">
-      <title>${otp} is your CodeLens verification code</title>
+      <title>${subject}</title>
       <style>
         body { margin: 0; padding: 0; background-color: #07090e; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
         table { border-collapse: separate; }
@@ -197,7 +206,7 @@ export async function sendOtpEmail({ to, name = 'Learner', otp }) {
 
                   <!-- Instruction Text -->
                   <p style="font-size: 14.5px; line-height: 1.6; color: #cbd5e1; margin: 0 0 24px;">
-                    Welcome to CodeLens. To complete your account registration and secure your workspace, enter the following 6-digit verification code:
+                    ${headingCopy}
                   </p>
 
                   <!-- OTP Code Display Box -->
@@ -214,7 +223,7 @@ export async function sendOtpEmail({ to, name = 'Learner', otp }) {
 
                   <!-- Notice -->
                   <p style="font-size: 13px; line-height: 1.5; color: #64748b; margin: 20px 0 0;">
-                    If you did not initiate this registration, you can safely disregard this email.
+                    ${disclaimerCopy}
                   </p>
 
                   <!-- Footer -->
@@ -232,7 +241,9 @@ export async function sendOtpEmail({ to, name = 'Learner', otp }) {
     </html>
   `;
 
-  const text = `Hello ${name},\n\nYour CodeLens verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request this, please ignore this email.\n\nCodeLens Platform`;
+  const text = isLogin
+    ? `Hello ${name},\n\nYour CodeLens sign-in verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not try to sign in, please reset your password.\n\nCodeLens Platform`
+    : `Hello ${name},\n\nYour CodeLens verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request this, please ignore this email.\n\nCodeLens Platform`;
   return sendEmail({ to, subject, html, text });
 }
 
@@ -530,6 +541,104 @@ export async function sendPasswordChangedEmail({ to, name = 'Learner' }) {
   `;
 
   const text = `Hello ${name},\n\nYour CodeLens password was successfully updated on ${new Date().toUTCString()}.\n\nIf you did not make this change, contact us immediately at ${DEFAULT_SENDER}.\n\nCodeLens Security`;
+  return sendEmail({ to, subject, html, text });
+}
+
+/**
+ * Subscription Expiry Reminder Email (3-5 days before currentPeriodEnd)
+ */
+export async function sendSubscriptionReminderEmail({
+  to,
+  name = 'Learner',
+  planName = 'CodeLens Pro',
+  daysRemaining = 3,
+  currentPeriodEnd,
+  cancelAtPeriodEnd = false,
+  appUrl = getDefaultAppUrl()
+}) {
+  const days = Math.max(1, Number(daysRemaining) || 1);
+  const dayLabel = days === 1 ? '1 day' : `${days} days`;
+  const endDate = currentPeriodEnd ? new Date(currentPeriodEnd) : null;
+  const formattedEndDate = endDate && !Number.isNaN(endDate.getTime())
+    ? endDate.toUTCString()
+    : 'soon';
+  const cleanAppUrl = String(appUrl || getDefaultAppUrl()).replace(/\/+$/, '');
+  const billingUrl = `${cleanAppUrl}/#subscription`;
+  const subject = `Reminder: Your ${planName} subscription ends in ${dayLabel}`;
+
+  const statusNote = cancelAtPeriodEnd
+    ? 'Cancellation at period end is currently enabled, so your paid access will switch back to the Free tier after this date unless you renew.'
+    : 'Renew before your billing period ends to keep uninterrupted access to Pro features, expanded AI allowances, and all data-structure visualizers.';
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <meta name="color-scheme" content="dark">
+      <meta name="supported-color-schemes" content="dark">
+      <title>${escapeHtml(subject)}</title>
+      <style>
+        body { margin: 0; padding: 0; background-color: #07090e; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+        table { border-collapse: separate; }
+        a { color: #ffaa40; text-decoration: none; }
+      </style>
+    </head>
+    <body style="margin: 0; padding: 0; background-color: #07090e; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+      <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#07090e" style="width: 100% !important; background-color: #07090e; padding: 36px 16px; margin: 0;">
+        <tr>
+          <td align="center" valign="top">
+            <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#10141f" style="max-width: 540px; width: 100%; background-color: #10141f; border: 1px solid #242b3a; border-radius: 14px; overflow: hidden; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);">
+              <tr>
+                <td height="4" bgcolor="#ff951f" style="background: linear-gradient(90deg, #ff951f 0%, #ffaa40 50%, #ea7200 100%); line-height: 4px; font-size: 4px;">&nbsp;</td>
+              </tr>
+              <tr>
+                <td style="padding: 36px 32px 32px; text-align: left;">
+                  <div style="margin-bottom: 22px;">
+                    <span style="font-size: 22px; font-weight: 800; color: #ff951f; letter-spacing: -0.3px;">✦ CodeLens</span>
+                  </div>
+
+                  <div style="font-size: 20px; font-weight: 800; color: #ffffff; margin-bottom: 12px;">
+                    Hello ${escapeHtml(name)},
+                  </div>
+
+                  <p style="font-size: 14.5px; line-height: 1.6; color: #cbd5e1; margin: 0 0 18px;">
+                    This is a friendly reminder that your <strong style="color: #ffffff;">${escapeHtml(planName)}</strong> subscription is ending in <strong style="color: #ffaa40;">${escapeHtml(dayLabel)}</strong>.
+                  </p>
+
+                  <div style="background-color: #090c13; border: 1px solid #242b3a; border-left: 3px solid #ff951f; border-radius: 8px; padding: 14px 16px; margin: 18px 0;">
+                    <div style="font-size: 13px; color: #94a3b8; margin-bottom: 4px;">Plan</div>
+                    <div style="font-size: 15px; font-weight: 700; color: #ffffff; margin-bottom: 10px;">${escapeHtml(planName)}</div>
+                    <div style="font-size: 13px; color: #94a3b8; margin-bottom: 4px;">Ends on</div>
+                    <div style="font-size: 14px; font-weight: 600; color: #ffbe6b;">${escapeHtml(formattedEndDate)}</div>
+                  </div>
+
+                  <p style="font-size: 14px; line-height: 1.6; color: #cbd5e1; margin: 0 0 24px;">
+                    ${escapeHtml(statusNote)}
+                  </p>
+
+                  <div style="text-align: center; margin: 26px 0;">
+                    <a href="${escapeHtml(billingUrl)}" style="display: inline-block; background-color: #ff951f; color: #07090e; font-weight: 700; font-size: 14.5px; padding: 12px 24px; border-radius: 999px; text-decoration: none;">
+                      Renew or Manage Subscription
+                    </a>
+                  </div>
+
+                  <div style="font-size: 12px; color: #64748b; margin-top: 28px; border-top: 1px solid #1f2636; padding-top: 16px; text-align: center; line-height: 1.6;">
+                    Need billing help? Contact <a href="mailto:${DEFAULT_SENDER}" style="color: #ffaa40;">${DEFAULT_SENDER}</a>.<br>
+                    <strong style="color: #94a3b8;">CodeLens Platform</strong> • Plans &amp; Billing
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>
+  `;
+
+  const text = `Hello ${name},\n\nReminder: Your ${planName} subscription ends in ${dayLabel} (${formattedEndDate}).\n\n${statusNote}\n\nManage or renew your subscription: ${billingUrl}\n\nCodeLens Platform`;
   return sendEmail({ to, subject, html, text });
 }
 
