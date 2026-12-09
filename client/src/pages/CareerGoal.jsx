@@ -48,21 +48,38 @@ export default function CareerGoal({ account, notify, navigate }) {
 
   useEffect(() => { loadGoal(); }, []);
 
-  const handleSaveRole = async (e) => {
-    e.preventDefault();
+  const saveSelection = async (nextRole, nextLevel, nextCustomTitle, message = 'Career goal roadmap updated.') => {
     setSaving(true);
     try {
       const data = await api('/ai/career-goal', {
         method: 'PUT',
-        body: { targetRole: selectedRole, customRoleTitle: customTitle, experienceLevel: level }
+        body: { targetRole: nextRole, customRoleTitle: nextCustomTitle, experienceLevel: nextLevel }
       });
       setGoal(data.goal);
-      notify('Career goal roadmap updated.');
+      if (message) notify(message);
     } catch (e) {
       notify(e.message, 'error');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveRole = async (e) => {
+    e.preventDefault();
+    await saveSelection(selectedRole, level, customTitle);
+  };
+
+  const handleRoleChange = (nextRole) => {
+    setSelectedRole(nextRole);
+    if (nextRole !== 'custom') {
+      saveSelection(nextRole, level, '', 'Career goal roadmap updated.');
+    }
+  };
+
+  const handleLevelChange = (nextLevel) => {
+    setLevel(nextLevel);
+    const label = nextLevel.charAt(0).toUpperCase() + nextLevel.slice(1);
+    saveSelection(selectedRole, nextLevel, customTitle, `Roadmap adapted for ${label} level.`);
   };
 
   const handleAssessment = async (e) => {
@@ -127,7 +144,7 @@ export default function CareerGoal({ account, notify, navigate }) {
           <form onSubmit={handleSaveRole} className="career-form">
             <label className="field">
               <span>Target career goal</span>
-              <select value={selectedRole} onChange={e => setSelectedRole(e.target.value)}>
+              <select value={selectedRole} onChange={e => handleRoleChange(e.target.value)} disabled={saving}>
                 {(goal?.catalog || []).map(item => (
                   <option key={item.id} value={item.id}>{item.title}</option>
                 ))}
@@ -149,7 +166,7 @@ export default function CareerGoal({ account, notify, navigate }) {
 
             <label className="field">
               <span>Current level</span>
-              <select value={level} onChange={e => setLevel(e.target.value)}>
+              <select value={level} onChange={e => handleLevelChange(e.target.value)} disabled={saving}>
                 <option value="beginner">Beginner</option>
                 <option value="intermediate">Intermediate</option>
                 <option value="advanced">Advanced</option>
@@ -160,8 +177,11 @@ export default function CareerGoal({ account, notify, navigate }) {
           </form>
 
           <div className="career-progress-box">
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-              <strong>{goal?.roleTitle}</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <strong>{goal?.roleTitle}</strong>
+                {goal?.levelLabel && <span className="career-tag">{goal.levelLabel}</span>}
+              </div>
               <span>{progressPct}%</span>
             </div>
             <ProgressBar value={progressPct} />
