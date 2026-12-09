@@ -229,8 +229,23 @@ test('Shared AI Quotas, Switching XYZ/Mentor, Concurrency, Provider Failure, Per
   assert.equal(getQuotaPeriodWindow('lifetime').periodKey, 'lifetime');
   assert.equal(getQuotaPeriodWindow('lifetime').resetAt, null);
 
-  // 12. Career Goal Mode assessment & weak topics
-  await getOrInitCareerGoal(freeUser);
+  // 12. Career Goal Mode assessment & weak topics + level adaptation
+  const { updateCareerGoalSelection } = await import('../server/services/careerGoalService.js');
+  const beginnerGoal = await getOrInitCareerGoal(freeUser);
+  assert.equal(beginnerGoal.experienceLevel, 'beginner');
+  assert.match(beginnerGoal.roleSummary, /Beginner track/i);
+
+  const advGoal = await updateCareerGoalSelection(freeUser, {
+    targetRole: 'backend-developer',
+    experienceLevel: 'advanced'
+  });
+  assert.equal(advGoal.experienceLevel, 'advanced');
+  assert.equal(advGoal.levelLabel, 'Advanced');
+  assert.match(advGoal.roleSummary, /Advanced track/i);
+  assert.ok(advGoal.roadmapModules.some(m => m.recommendedDifficulty === 'hard'));
+  assert.notEqual(advGoal.weeklyObjectives[0].title, beginnerGoal.weeklyObjectives[0].title);
+  assert.match(advGoal.projectRecommendations[0].stack, /Scale & Benchmarks/i);
+
   const assessed = await submitSkillAssessment(freeUser, {
     scores: { 'Arrays & Strings': 85, 'Trees & Graphs': 35 }
   });
