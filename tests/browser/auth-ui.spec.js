@@ -23,12 +23,12 @@ test.describe('Authentication UI, Password Security & Profile Photo Upload', () 
     // Verify modal heading
     await expect(page.getByRole('heading', { name: 'Good to have you back.' })).toBeVisible();
 
-    // Verify compact 3-column social login grid exists
+    // Verify compact 2-column social login grid exists (without LinkedIn)
     const socialGrid = page.locator('.social-buttons-grid');
     await expect(socialGrid).toBeVisible();
     await expect(socialGrid.getByRole('link', { name: /Google/i })).toBeVisible();
     await expect(socialGrid.getByRole('link', { name: /GitHub/i })).toBeVisible();
-    await expect(socialGrid.getByRole('link', { name: /LinkedIn/i })).toBeVisible();
+    await expect(socialGrid.getByRole('link', { name: /LinkedIn/i })).toHaveCount(0);
 
     // Test Show/Hide Password Toggle
     const passwordInput = page.locator('.modal .password-input-field').first();
