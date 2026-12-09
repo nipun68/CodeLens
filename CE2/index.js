@@ -118,7 +118,7 @@ app.use('/api', apiNotFoundHandler);
 
 // Static frontend distribution
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const clientDist = path.join(root, 'client', 'dist');
+const clientDist = path.join(root, 'FE', 'dist');
 const distPath = fs.existsSync(clientDist) ? clientDist : path.join(root, 'dist');
 app.use(express.static(distPath));
 app.get('/{*path}', (req, res) => res.sendFile(path.join(distPath, 'index.html')));
