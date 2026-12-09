@@ -33,6 +33,34 @@ export async function getUserSubscription(accountId) {
   return clone(Object.values(local.subscriptions).find(s => s.accountId === accountId) || null);
 }
 
+export async function listExpiringUserSubscriptions({ windowStart = new Date(), windowEnd } = {}) {
+  const startDate = windowStart instanceof Date ? windowStart : new Date(windowStart);
+  const endDate = windowEnd instanceof Date ? windowEnd : new Date(windowEnd || Date.now() + 5 * 86400000);
+  const activeStatuses = ['active', 'trialing', 'grace_period'];
+  const paidTiers = ['pro', 'pro_max'];
+
+  if (isMongoConnected()) {
+    return UserSubscription.find({
+      tier: { $in: paidTiers },
+      status: { $in: activeStatuses },
+      currentPeriodEnd: { $gt: startDate, $lte: endDate }
+    }).lean();
+  }
+
+  const startMs = startDate.getTime();
+  const endMs = endDate.getTime();
+  const local = getLocalStore();
+  return clone(
+    Object.values(local.subscriptions).filter(s => {
+      if (!paidTiers.includes(s.tier) || !activeStatuses.includes(s.status) || !s.currentPeriodEnd) {
+        return false;
+      }
+      const endTime = new Date(s.currentPeriodEnd).getTime();
+      return Number.isFinite(endTime) && endTime > startMs && endTime <= endMs;
+    })
+  );
+}
+
 export async function upsertUserSubscription(accountId, updates) {
   return withResourceLock(`sub:${accountId}`, async () => {
     const now = new Date();
