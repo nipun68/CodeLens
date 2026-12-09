@@ -780,11 +780,66 @@ select { background: var(--surface); color: var(--ink); border: 1px solid var(--
 .pro-plan .plan-price { margin-top: 23px; } .pro-plan > .btn { margin-top: 14px; }
 .pricing-orbit { height: 170px; width: 170px; border: 1px solid #a4c2a42e; position: absolute; bottom: -110px; right: -70px; border-radius: 50%; box-shadow: 0 0 0 23px #9ec09e08, 0 0 0 48px #9ec09e05; pointer-events: none; }
 .pricing-reassurance { display: flex; justify-content: center; gap: 45px; padding: 31px 15px; color: var(--muted); font-size: 10px; } .pricing-reassurance > span { display: flex; align-items: center; gap: 8px; } .pricing-reassurance svg { color: #87a691; }
-.faq-section { border-top: 1px solid var(--line); padding-top: 36px; margin-top: 10px; display: grid; grid-template-columns: 1fr 1.5fr; gap: 40px; }
-.faq-section h2 { font-size: 25px; margin: 20px 0 13px; } .faq-section > div > p { font-size: 13px; }
-.faq-section .faq-item { border-bottom: 1px solid var(--line); } .faq-section .faq-item > button { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; padding: 20px 0; font-size: 13px; font-weight: 600; gap: 20px; }
-.faq-section .faq-item > button svg { flex-shrink: 0; color: var(--muted); transition: transform .2s; } .faq-section .faq-item.open > button { color: var(--green); } .faq-section .faq-item.open > button svg { transform: rotate(180deg); }
-.faq-section .faq-item p { color: var(--muted); font-size: 12px; padding: 0 25px 21px 0; animation: arrive .2s ease-out; }
+.faq-section {
+  border-top: 1px solid var(--line);
+  padding: 40px 0 12px;
+  margin: 28px auto 0;
+  max-width: 820px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+.faq-section > div:first-child {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 560px;
+}
+.faq-section .eyebrow { justify-content: center; }
+.faq-section h2 { font-size: 26px; margin: 14px 0 10px; }
+.faq-section > div > p { font-size: 14px; margin: 0; }
+.faq-section .faq-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.faq-section .faq-item {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.faq-section .faq-item.open {
+  border-color: rgba(255, 149, 31, 0.45);
+  background: var(--surface-soft);
+}
+.faq-section .faq-item > button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  padding: 18px 22px;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 18px;
+  color: var(--ink);
+}
+.faq-section .faq-item > button svg { flex-shrink: 0; color: var(--muted); transition: transform .2s; }
+.faq-section .faq-item.open > button { color: var(--green); }
+.faq-section .faq-item.open > button svg { transform: rotate(180deg); }
+.faq-section .faq-item p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+  padding: 0 22px 18px;
+  animation: arrive .2s ease-out;
+}
 .demo-confirm { display: flex; align-items: flex-start; gap: 16px; background: var(--mint-bg); border: 1px solid #c6ded0; border-radius: 14px; padding: 20px; }
 .demo-confirm h3 { font-size: 16px; } .demo-confirm p { font-size: 12px; color: var(--muted); margin-top: 9px; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(15, 23, 20, 0.65); backdrop-filter: blur(8px); padding: 20px; display: flex; align-items: center; justify-content: center; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; animation: arrive .15s ease-out; }
@@ -1308,7 +1363,7 @@ select { background: var(--surface); color: var(--ink); border: 1px solid var(--
   .pricing-card { padding: 24px; } .pro-plan { padding-top: 53px; } .recommended-badge { display: none; } .pricing-card > p { font-size: 11px; } .pricing-card .feature-list li { font-size: 11px; } .plan-footnote { font-size: 9px; }
   .pricing-grid { grid-template-columns: 1fr; max-width: 560px; }
   .pricing-reassurance { gap: 19px; font-size: 9px; } .pricing-reassurance > span { gap: 5px; }
-  .faq-section { grid-template-columns: 1fr 1.5fr; gap: 25px; } .faq-section h2 { font-size: 21px; } .faq-section .faq-item > button { font-size: 12px; }
+  .faq-section { gap: 20px; } .faq-section h2 { font-size: 22px; } .faq-section .faq-item > button { font-size: 13px; padding: 16px 18px; } .faq-section .faq-item p { padding: 0 18px 16px; }
 }
 @media (max-width: 800px) {
   :root { --sidebar-width: 0px; --header-height: 70px; }
@@ -1388,7 +1443,7 @@ select { background: var(--surface); color: var(--ink); border: 1px solid var(--
   .billing-toggle-wrap { margin: 25px 0; } .billing-toggle button { padding: 11px 16px; }
   .pricing-grid { grid-template-columns: 1fr; gap: 23px; } .pricing-card { padding: 28px; } .pricing-card > h2 { font-size: 34px; } .pricing-card > p { font-size: 13px; } .pricing-card .feature-list li { font-size: 12px; } .free-plan > .btn { margin-top: 24px; } .pro-plan { padding-top: 54px; } .recommended-badge { display: inline; font-size: 6px; }
   .pricing-reassurance { flex-wrap: wrap; gap: 17px 22px; padding: 27px 5px; font-size: 10px; }
-  .faq-section { grid-template-columns: 1fr; gap: 20px; padding-top: 27px; } .faq-section h2 { font-size: 26px; margin-top: 15px; } .faq-section .faq-item > button { font-size: 13px; } .faq-section .faq-item p { font-size: 12px; }
+  .faq-section { gap: 18px; padding-top: 28px; } .faq-section h2 { font-size: 23px; margin-top: 12px; } .faq-section .faq-item > button { font-size: 13px; padding: 15px 16px; } .faq-section .faq-item p { font-size: 12px; padding: 0 16px 15px; }
   .modal-backdrop { padding: 17px; } .modal { padding: 23px; max-height: calc(100dvh - 34px); border-radius: 20px; } .modal-heading { margin-bottom: 22px; gap: 10px; } .modal-heading h2 { font-size: 22px; } .modal-heading p { font-size: 12px; }
   .form-grid { gap: 17px; } .form-grid .field { grid-column: 1 / -1; } .field input, .field textarea { font-size: 16px; padding: 12px; } .field > span { font-size: 9px; }
   .modal-actions { flex-wrap: wrap; gap: 8px; } .modal-actions .btn { font-size: 12px; padding: 10px 13px; }
