@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, X, Sparkles, Play, Search, Code2, ArrowUpRight, Terminal, Bookmark, BookmarkCheck } from 'lucide-react';
 import { Button, Modal } from '../components.jsx';
 import { BUILTIN_TEMPLATES } from '../templates.js';
+import { getEditorSettings, insertTabIndentation } from '../utils/editorSettings.js';
 
 export default function Templates({ onOpenStudio, navigate, account, mutate, notify }) {
   const [customTemplates, setCustomTemplates] = useState(() => {
@@ -318,7 +319,12 @@ console.log("Total:", sum);`);
                   placeholder="// Paste or write JavaScript code here..."
                   value={newCode}
                   onChange={e => setNewCode(e.target.value)}
-                  style={{ fontFamily: 'var(--mono)', fontSize: '12px' }}
+                  onKeyDown={e => {
+                    if (e.key !== 'Tab') return;
+                    e.preventDefault();
+                    insertTabIndentation(e.target, newCode, setNewCode, getEditorSettings().tabSize);
+                  }}
+                  style={{ fontFamily: 'var(--mono)', fontSize: 'var(--editor-font-size, 13px)', tabSize: 'var(--editor-tab-size, 2)' }}
                   required
                 />
               </div>
