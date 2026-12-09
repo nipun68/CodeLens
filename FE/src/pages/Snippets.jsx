@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Search, ArrowUpRight, Download, Trash2, Copy, Bookmark, Plus, Pencil } from 'lucide-react';
 import { Button, EmptyState, Field, Modal, PageHeading } from '../components.jsx';
 import { downloadFile } from '../api.js';
+import { getEditorSettings, insertTabIndentation } from '../utils/editorSettings.js';
 
 const SNIPPET_LANGUAGES = [
   { value: 'javascript', label: 'JavaScript' },
@@ -268,8 +269,18 @@ export default function Snippets({ account, mutate, notify, openSnippet }) {
                 maxLength={30000}
                 value={editorTarget.code}
                 onChange={e => setEditorTarget({ ...editorTarget, code: e.target.value })}
+                onKeyDown={e => {
+                  if (e.key !== 'Tab') return;
+                  e.preventDefault();
+                  insertTabIndentation(
+                    e.target,
+                    editorTarget.code,
+                    next => setEditorTarget(prev => ({ ...prev, code: next })),
+                    getEditorSettings().tabSize
+                  );
+                }}
                 placeholder="Paste or write your code snippet here…"
-                style={{ fontFamily: "'JetBrains Mono', 'IBM Plex Mono', monospace", fontSize: '13px', lineHeight: 1.55 }}
+                style={{ fontFamily: "'JetBrains Mono', 'IBM Plex Mono', monospace", fontSize: 'var(--editor-font-size, 13px)', lineHeight: 1.55, tabSize: 'var(--editor-tab-size, 2)' }}
               />
             </Field>
           </div>
