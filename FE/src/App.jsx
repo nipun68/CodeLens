@@ -1,13 +1,13 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState, useRef } from 'react';
 import {
-  Code2, Flame, UserRound, Terminal, Target, Crown, Moon, Sun, CircleHelp,
+  Code2, Flame, UserRound, Terminal, Target, Crown, CircleHelp,
   Menu, ChevronDown, PanelLeftClose, PanelLeftOpen, ArrowUpRight, X,
   CheckCircle2, AlertCircle, LogOut, Search, Mail, Sparkles, ArrowRight,
-  Command, ShieldCheck, LayoutGrid, Binary, Settings, KeyRound, Shield, Lock, RotateCcw,
+  Command, ShieldCheck, LayoutGrid, Binary, Settings, KeyRound, Lock, RotateCcw,
   Upload, Camera, Trash2, Check, Bot, Briefcase, MessagesSquare
 } from 'lucide-react';
 import { api, getOAuthUrl } from './api.js';
-import { Avatar, Brand, Button, Field, Modal, ProgressBar, GoogleIcon, GithubIcon, LinkedinIcon } from './components.jsx';
+import { Avatar, Brand, Button, Field, Modal, ProgressBar, GoogleIcon, GithubIcon } from './components.jsx';
 import Workspace from './pages/Workspace.jsx';
 import Templates from './pages/Templates.jsx';
 import Algorithms from './pages/Algorithms.jsx';
@@ -27,6 +27,10 @@ import ResetPasswordModal from './components/ResetPasswordModal.jsx';
 import PasswordInput from './components/PasswordInput.jsx';
 import PasswordStrengthMeter from './components/PasswordStrengthMeter.jsx';
 import XyzHelpWidget from './components/XyzHelpWidget.jsx';
+import {
+  getEditorSettings,
+  applyEditorSettingsToDOM
+} from './utils/editorSettings.js';
 
 const InterviewStudio = lazy(() => import('./pages/InterviewStudio.jsx'));
 
@@ -57,7 +61,7 @@ export default function App() {
   const [account, setAccount] = useState(null);
   const [error, setError] = useState('');
   const [page, setPage] = useState(route);
-  const [theme, setTheme] = useState(() => localStorage.getItem('devpulse-theme') || 'dark');
+  const [editorSettings, setEditorSettings] = useState(getEditorSettings);
   const [studioAlgorithm, setStudioAlgorithm] = useState('bubble-sort');
   const [studioCode, setStudioCode] = useState(null);
   const [studioLanguage, setStudioLanguage] = useState(null);
@@ -110,9 +114,13 @@ export default function App() {
   }, [refresh]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('devpulse-theme', theme);
-  }, [theme]);
+    document.documentElement.dataset.theme = 'dark';
+    try { localStorage.removeItem('devpulse-theme'); } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    applyEditorSettingsToDOM(editorSettings);
+  }, [editorSettings]);
 
   useEffect(() => {
     const listener = () => {
@@ -254,7 +262,7 @@ export default function App() {
     return data;
   };
 
-  const common = { account, setAccount, notify, mutate, navigate, setModal };
+  const common = { account, setAccount, notify, mutate, navigate, setModal, editorSettings };
 
   if (!account) {
     return (
@@ -274,8 +282,6 @@ export default function App() {
       <>
         <NotFound
           account={account}
-          theme={theme}
-          setTheme={setTheme}
           onNavigate={navigate}
         />
         {toast && (
@@ -294,8 +300,6 @@ export default function App() {
     return (
       <>
         <Landing
-          theme={theme}
-          setTheme={setTheme}
           onAuth={mode => { setAuthMode(mode); setModal('auth'); }}
         />
         {modal === 'auth' && (
@@ -362,8 +366,7 @@ export default function App() {
         <StudioWorkspace
           onBack={() => navigate('workspace')}
           onUpgrade={() => navigate('subscription')}
-          theme={theme}
-          setTheme={setTheme}
+          editorSettings={editorSettings}
           notify={notify}
           account={account}
           setAccount={setAccount}
@@ -455,14 +458,6 @@ export default function App() {
             <span className="status-dot" />
             <span>Workspace synced</span>
           </span>
-
-          <button
-            className="icon-btn"
-            onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')}
-            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-          >
-            {theme === 'light' ? <Moon size={21} /> : <Sun size={21} />}
-          </button>
 
           <button className="icon-btn help-button" aria-label="Help and keyboard shortcuts" onClick={() => setModal('help')}>
             <CircleHelp size={21} />
@@ -620,12 +615,7 @@ export default function App() {
 
           <footer className="page-footer">
             <span>Made for the process. Not just the progress.</span>
-            <span>
-              <span className="status-dot" />
-              {storage?.includes('Mongo') ? 'MongoDB connected' : 'Local development storage'}
-              <span className="footer-separator">/</span>
-              CodeLens © {new Date().getFullYear()}
-            </span>
+            <span>CodeLens © {new Date().getFullYear()}</span>
           </footer>
         </div>
       </main>
@@ -634,10 +624,6 @@ export default function App() {
       {modal === 'settings' && (
         <SettingsModal
           account={account}
-          setAccount={setAccount}
-          theme={theme}
-          setTheme={setTheme}
-          storage={storage}
           onClose={closeModal}
           notify={notify}
           onOpenOtp={setOtpState}
@@ -1230,7 +1216,7 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
             </div>
           </form>
 
-          {/* Compact 3-Column Social OAuth Providers Grid */}
+          {/* Compact 2-Column Social OAuth Providers Grid */}
           <div className="social-auth-section">
             <div className="auth-divider">
               <span>OR CONTINUE WITH</span>
@@ -1253,15 +1239,6 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
               >
                 <GithubIcon size={17} />
                 <span>GitHub</span>
-              </a>
-              <a
-                href={getOAuthUrl('linkedin')}
-                onClick={e => handleOAuthClick(e, 'linkedin', 'LinkedIn', 'LINKEDIN')}
-                className="social-auth-btn-compact"
-                title="Continue with LinkedIn"
-              >
-                <LinkedinIcon size={17} />
-                <span>LinkedIn</span>
               </a>
             </div>
           </div>
@@ -1305,12 +1282,7 @@ function SearchModal({ account, onClose, navigate, openSnippet }) {
   );
 }
 
-function SettingsModal({ account, setAccount, theme, setTheme, storage, onClose, notify, onOpenOtp, onOpenReset }) {
-  const [activeTab, setActiveTab] = useState('general');
-  const [fontSize, setFontSize] = useState(() => localStorage.getItem('codelens-font-size') || '13px');
-  const [tabSize, setTabSize] = useState(() => localStorage.getItem('codelens-tab-size') || '2');
-  const [autoSave, setAutoSave] = useState(() => localStorage.getItem('codelens-autosave') !== 'false');
-
+function SettingsModal({ account, onClose, notify, onOpenOtp, onOpenReset }) {
   // Change password form state
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -1321,14 +1293,6 @@ function SettingsModal({ account, setAccount, theme, setTheme, storage, onClose,
 
   // Resend OTP / Verify email state
   const [otpBusy, setOtpBusy] = useState(false);
-
-  const handleSaveGeneral = () => {
-    localStorage.setItem('codelens-font-size', fontSize);
-    localStorage.setItem('codelens-tab-size', tabSize);
-    localStorage.setItem('codelens-autosave', autoSave.toString());
-    notify('Settings updated successfully.');
-    onClose();
-  };
 
   const hasMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
   const isMatched = confirmPassword.length > 0 && newPassword === confirmPassword;
@@ -1403,94 +1367,8 @@ function SettingsModal({ account, setAccount, theme, setTheme, storage, onClose,
   };
 
   return (
-    <Modal title="Workspace Settings" subtitle="Configure preferences, theme, and account security." onClose={onClose}>
-      <div className="segmented auth-tabs" style={{ marginBottom: '18px' }}>
-        <button
-          className={activeTab === 'general' ? 'selected' : ''}
-          onClick={() => setActiveTab('general')}
-          type="button"
-        >
-          General Preferences
-        </button>
-        <button
-          className={activeTab === 'security' ? 'selected' : ''}
-          onClick={() => setActiveTab('security')}
-          type="button"
-        >
-          <Shield size={14} style={{ marginRight: '6px', display: 'inline-block', verticalAlign: 'middle' }} />
-          Security & Password
-        </button>
-      </div>
-
-      {activeTab === 'general' ? (
-        <>
-          <div className="form-grid">
-            <Field label="Theme appearance" className="full-width">
-              <div className="segmented auth-tabs" style={{ marginTop: '4px' }}>
-                <button
-                  className={theme === 'dark' ? 'selected' : ''}
-                  onClick={() => setTheme('dark')}
-                  type="button"
-                >
-                  🌙 Dark mode
-                </button>
-                <button
-                  className={theme === 'light' ? 'selected' : ''}
-                  onClick={() => setTheme('light')}
-                  type="button"
-                >
-                  ☀️ Light mode
-                </button>
-              </div>
-            </Field>
-
-            <Field label="Editor font size">
-              <select value={fontSize} onChange={e => setFontSize(e.target.value)}>
-                <option value="12px">12px (Compact)</option>
-                <option value="13px">13px (Default)</option>
-                <option value="14px">14px (Comfortable)</option>
-                <option value="16px">16px (Large)</option>
-              </select>
-            </Field>
-
-            <Field label="Tab indentation">
-              <select value={tabSize} onChange={e => setTabSize(e.target.value)}>
-                <option value="2">2 spaces</option>
-                <option value="4">4 spaces</option>
-              </select>
-            </Field>
-
-            <Field label="Auto-save reflections" className="full-width">
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', cursor: 'pointer', marginTop: '6px' }}>
-                <input
-                  type="checkbox"
-                  checked={autoSave}
-                  onChange={e => setAutoSave(e.target.checked)}
-                  style={{ width: '16px', height: '16px', accentColor: 'var(--green)' }}
-                />
-                <span>Automatically persist daily reflections and code snippets</span>
-              </label>
-            </Field>
-
-            <Field label="Workspace Storage" className="full-width">
-              <div style={{ padding: '12px 14px', borderRadius: '10px', background: 'var(--surface-soft)', border: '1px solid var(--line)', fontSize: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span className="status-dot" />
-                  <span>{storage?.includes('Mongo') ? 'MongoDB Cloud Persistence' : 'Local Storage Connected'}</span>
-                </div>
-                <span style={{ fontFamily: 'var(--mono)', fontSize: '10px', color: 'var(--green)', background: 'var(--mint-bg)', padding: '3px 8px', borderRadius: '5px' }}>SYNCED</span>
-              </div>
-            </Field>
-          </div>
-
-          <div className="modal-actions" style={{ marginTop: '22px' }}>
-            <Button variant="ghost" onClick={onClose} type="button">Cancel</Button>
-            <Button icon={CheckCircle2} onClick={handleSaveGeneral} type="button">Save settings</Button>
-          </div>
-        </>
-      ) : (
-        /* Security & Account Tab */
-        <div className="security-tab-content">
+    <Modal title="Workspace Settings" subtitle="Manage account security, email verification, and password." onClose={onClose}>
+      <div className="security-tab-content">
           <div className="security-section">
             <div className="security-header">
               <div>
@@ -1643,7 +1521,6 @@ function SettingsModal({ account, setAccount, theme, setTheme, storage, onClose,
             <Button variant="ghost" onClick={onClose} type="button">Close</Button>
           </div>
         </div>
-      )}
     </Modal>
   );
 }
