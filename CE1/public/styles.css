@@ -1,0 +1,167 @@
+:root {
+  --bg: #07090e;
+  --surface: #10141c;
+  --surface-soft: #141a26;
+  --ink: #f4f5f7;
+  --muted: #b3bac7;
+  --line: #2a2f3d;
+  --accent: #ff951f;
+  --accent-hover: #ffaa42;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", Roboto, system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand h1 { margin: 0; font-size: 1.2rem; }
+.brand p { margin: 2px 0 0; font-size: 0.82rem; color: var(--muted); }
+.accent { color: var(--accent); }
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgba(255, 149, 31, 0.2);
+}
+
+.badge {
+  font-size: 0.78rem;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+.container {
+  max-width: 1120px;
+  margin: 24px auto;
+  padding: 0 18px 36px;
+  display: grid;
+  gap: 20px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 20px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+}
+.card h2 { margin: 0 0 14px; font-size: 1.05rem; }
+
+.form { display: grid; gap: 12px; }
+.form label { display: grid; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+input, select, textarea {
+  width: 100%;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  color: var(--ink);
+  font: inherit;
+}
+textarea { font-family: Consolas, monospace; font-size: 0.86rem; }
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.btn {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.btn-primary { background: var(--accent); color: #07090e; }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-secondary { background: var(--surface-soft); color: var(--ink); border-color: var(--line); }
+
+.output {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  background: #090c13;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.83rem;
+  overflow-x: auto;
+}
+
+.list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.list-head h2 { margin: 0; }
+.list-head input { max-width: 280px; }
+
+.snippet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+.snippet-item {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+}
+.snippet-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lang-pill {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 149, 31, 0.14);
+  color: var(--accent);
+  font-weight: 700;
+}
+.snippet-item h3 { margin: 0; font-size: 0.96rem; }
+.snippet-item pre {
+  margin: 0;
+  padding: 10px;
+  background: #090c13;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  max-height: 140px;
+  overflow: auto;
+}
+.snippet-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.btn-danger { background: rgba(230, 92, 111, 0.15); color: #ff7e90; border-color: rgba(230, 92, 111, 0.4); }
+
+.checkin-list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+.checkin-list li {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 0.85rem;
+}

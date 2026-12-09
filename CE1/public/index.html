@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodeLens CE1 — HTML, CSS, JavaScript &amp; Storage API</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <div>
+        <h1>CodeLens <span class="accent">CE1</span></h1>
+        <p>HTML, CSS, JavaScript + Backend JSON Storage API</p>
+      </div>
+    </div>
+    <span class="badge" id="api-status">Connecting…</span>
+  </header>
+
+  <main class="container">
+    <section class="grid">
+      <article class="card">
+        <h2>Save a Named Code Snippet</h2>
+        <form id="snippet-form" class="form">
+          <label>
+            <span>Snippet Name</span>
+            <input id="snippet-title" type="text" maxlength="100" required placeholder="e.g. Two Sum Helper" />
+          </label>
+          <label>
+            <span>Language</span>
+            <select id="snippet-language">
+              <option value="javascript">JavaScript</option>
+              <option value="python">Python</option>
+              <option value="java">Java</option>
+              <option value="cpp">C++</option>
+              <option value="html">HTML</option>
+              <option value="css">CSS</option>
+            </select>
+          </label>
+          <label>
+            <span>Code</span>
+            <textarea id="snippet-code" rows="8" required placeholder="Write or paste your code here..."></textarea>
+          </label>
+          <div class="actions">
+            <button type="button" class="btn btn-secondary" id="run-js-btn">Run JS Preview</button>
+            <button type="submit" class="btn btn-primary">Save Snippet</button>
+          </div>
+        </form>
+        <pre id="run-output" class="output" hidden></pre>
+      </article>
+
+      <article class="card">
+        <h2>Daily Learning Check-In</h2>
+        <form id="checkin-form" class="form">
+          <label>
+            <span>Mood</span>
+            <select id="checkin-mood">
+              <option value="focused">Focused</option>
+              <option value="inspired">Inspired</option>
+              <option value="steady">Steady</option>
+              <option value="challenged">Challenged</option>
+            </select>
+          </label>
+          <label>
+            <span>What did you practice today?</span>
+            <textarea id="checkin-note" rows="3" maxlength="500" required placeholder="Solved binary search and reviewed time complexity..."></textarea>
+          </label>
+          <button type="submit" class="btn btn-primary">Save Check-In</button>
+        </form>
+        <ul id="checkin-list" class="checkin-list"></ul>
+      </article>
+    </section>
+
+    <section class="card">
+      <div class="list-head">
+        <h2>Saved Snippets (<span id="snippet-count">0</span>)</h2>
+        <input id="search-input" type="search" placeholder="Search snippets by name or language..." />
+      </div>
+      <div id="snippet-list" class="snippet-grid"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
