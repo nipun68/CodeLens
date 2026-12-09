@@ -211,6 +211,48 @@ test('Email OTP Verification, Resend Cooldowns, Security Rate Limits & Welcome E
     const afterCount = (await carol('/test/emails')).data.filter(e => e.to === 'carol@example.com' && e.subject.includes('Welcome to CodeLens')).length;
     assert.equal(afterCount, 1, 'Welcome email must NOT be re-sent during or after logins');
   });
+
+  await t.test('9. Sign-in with requireOtp sends login OTP and establishes session only after OTP verification', async () => {
+    const fresh = createClient();
+    const step1 = await fresh('/auth/login', 'POST', {
+      email: 'carol@example.com',
+      password: 'super-secure-password-123',
+      requireOtp: true
+    });
+    assert.equal(step1.status, 200);
+    assert.equal(step1.data.pendingVerification, true);
+    assert.equal(step1.data.otpPurpose, 'login');
+
+    // Session is NOT logged in as Carol yet before OTP verification
+    const preSession = await fresh('/session');
+    assert.equal(preSession.data.isGuest, true);
+
+    // Fetch login OTP from email queue
+    const emailsRes = await carol('/test/emails');
+    const loginOtpEmail = emailsRes.data.find(e => e.to === 'carol@example.com' && /sign-in code/i.test(e.subject));
+    assert.ok(loginOtpEmail, 'Login OTP email must be dispatched');
+    const otpMatch = loginOtpEmail.text.match(/\b\d{6}\b/);
+    assert.ok(otpMatch, 'Login OTP must be a 6-digit number');
+
+    // Verify login OTP completes authentication
+    const step2 = await fresh('/auth/verify-otp', 'POST', {
+      email: 'carol@example.com',
+      otp: otpMatch[0],
+      purpose: 'login'
+    });
+    assert.equal(step2.status, 200);
+    assert.equal(step2.data.verified, true);
+    assert.equal(step2.data.otpPurpose, 'login');
+    assert.equal(step2.data.account.email, 'carol@example.com');
+
+    const postSession = await fresh('/session');
+    assert.equal(postSession.data.isGuest, false);
+    assert.equal(postSession.data.email, 'carol@example.com');
+
+    // Welcome email still sent strictly once
+    const welcomeCount = (await carol('/test/emails')).data.filter(e => e.to === 'carol@example.com' && e.subject.includes('Welcome to CodeLens')).length;
+    assert.equal(welcomeCount, 1);
+  });
 });
 
 
