@@ -101,22 +101,123 @@ export const CAREER_GOALS_CATALOG = {
 export const DISCLAIMER_NOTE =
   'Career Goal Mode provides structured learning roadmaps and practice recommendations based on your inputs. CodeLens does not guarantee job placement, interview selection, or hiring outcomes.';
 
-function buildInitialModules(template, experienceLevel = 'beginner') {
-  return template.coreTopics.map((topic, idx) => ({
-    id: `mod-${idx + 1}`,
-    title: topic,
-    completed: false,
-    recommendedDifficulty: experienceLevel === 'advanced' ? 'medium-hard' : experienceLevel === 'intermediate' ? 'medium' : 'easy-medium'
-  }));
+const LEVEL_LABELS = {
+  beginner: 'Beginner',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced'
+};
+
+function dedupeStrings(items) {
+  return [...new Set(items.filter(Boolean))];
 }
 
-function buildInitialObjectives(template) {
-  return [
-    { id: 'wk-1', title: `Complete 2 code-traced drills on ${template.dsaFocus[0] || 'Arrays'}`, completed: false },
-    { id: 'wk-2', title: `Analyze time & space complexity on 3 Studio snippets`, completed: false },
-    { id: 'wk-3', title: `Practice 1 mock interview prompt for ${template.title}`, completed: false },
-    { id: 'wk-4', title: `Document a learning reflection in Daily Check-in`, completed: false }
-  ];
+function buildLevelProfile(template, experienceLevel = 'beginner', customRoleTitle = '') {
+  const level = LEVEL_LABELS[experienceLevel] ? experienceLevel : 'beginner';
+  const roleLabel = template.id === 'custom' && customRoleTitle ? customRoleTitle : template.title;
+  const primaryDsa = template.dsaFocus[0] || 'Arrays & Strings';
+  const secondaryDsa = template.dsaFocus[1] || primaryDsa;
+  const advancedDsa = template.dsaFocus[template.dsaFocus.length - 1] || primaryDsa;
+
+  if (level === 'advanced') {
+    const advTopics = dedupeStrings([
+      ...template.coreTopics.slice(2),
+      'System Bottlenecks & Profiling',
+      'Concurrency & Fault Tolerance'
+    ]);
+    return {
+      level,
+      levelLabel: LEVEL_LABELS[level],
+      roleSummary: `Advanced track: ${template.summary} Targets hard algorithmic optimization, concurrency, and production scalability.`,
+      modules: advTopics.map((topic, idx) => ({
+        id: `mod-${idx + 1}`,
+        title: topic,
+        completed: false,
+        recommendedDifficulty: idx < 2 ? 'medium-hard' : 'hard'
+      })),
+      objectives: [
+        { id: 'wk-1', title: `Solve 3 hard optimization drills on ${advancedDsa} & ${primaryDsa}`, completed: false },
+        { id: 'wk-2', title: 'Profile bottlenecks, memory overhead & edge cases in 3 Studio snippets', completed: false },
+        { id: 'wk-3', title: `Complete 1 advanced coding & system-design mock for ${roleLabel}`, completed: false },
+        { id: 'wk-4', title: 'Benchmark latency & document space-time tradeoffs in Daily Check-in', completed: false }
+      ],
+      dsaFocus: dedupeStrings([
+        ...template.dsaFocus.slice().reverse(),
+        'Dynamic Programming & Memoization',
+        'Concurrency & Rate Control'
+      ]).slice(0, 6),
+      interviewQuestions: [
+        ...template.interviewQuestions.slice(1),
+        `How would you scale a ${roleLabel} workflow under 10x concurrent load without dropping correctness?`,
+        `Compare worst-case latency and memory guarantees for ${advancedDsa} in production.`
+      ],
+      projects: template.projects.map(p => ({
+        ...p,
+        stack: `${p.stack} · Scale & Benchmarks`,
+        outcome: `${p.outcome} Include load benchmarks, concurrency safety, and failure recovery.`
+      }))
+    };
+  }
+
+  if (level === 'intermediate') {
+    return {
+      level,
+      levelLabel: LEVEL_LABELS[level],
+      roleSummary: `Intermediate track: ${template.summary} Focuses on medium interview patterns, clean architecture, and testing.`,
+      modules: template.coreTopics.map((topic, idx) => ({
+        id: `mod-${idx + 1}`,
+        title: topic,
+        completed: false,
+        recommendedDifficulty: idx < 2 ? 'easy-medium' : 'medium'
+      })),
+      objectives: [
+        { id: 'wk-1', title: `Solve 3 timed medium drills on ${primaryDsa} & ${secondaryDsa}`, completed: false },
+        { id: 'wk-2', title: 'Analyze & optimize time/space complexity on 3 Studio snippets', completed: false },
+        { id: 'wk-3', title: `Practice 1 intermediate mock interview for ${roleLabel}`, completed: false },
+        { id: 'wk-4', title: 'Add unit tests and edge-case validation to 1 project deliverable', completed: false }
+      ],
+      dsaFocus: template.dsaFocus,
+      interviewQuestions: template.interviewQuestions,
+      projects: template.projects
+    };
+  }
+
+  // Beginner track
+  const beginnerTopics = dedupeStrings([
+    ...template.coreTopics.slice(0, 5),
+    'Debugging & Edge-Case Fundamentals'
+  ]);
+  return {
+    level: 'beginner',
+    levelLabel: LEVEL_LABELS.beginner,
+    roleSummary: `Beginner track: ${template.summary} Starts with core foundations, step-by-step tracing, and easy-to-medium drills.`,
+    modules: beginnerTopics.map((topic, idx) => ({
+      id: `mod-${idx + 1}`,
+      title: topic,
+      completed: false,
+      recommendedDifficulty: idx < 3 ? 'easy' : 'easy-medium'
+    })),
+    objectives: [
+      { id: 'wk-1', title: `Complete 2 guided easy drills on ${primaryDsa}`, completed: false },
+      { id: 'wk-2', title: 'Trace 2 loops or recursive functions step-by-step in Studio', completed: false },
+      { id: 'wk-3', title: `Review 1 foundational interview question for ${roleLabel}`, completed: false },
+      { id: 'wk-4', title: 'Document your key takeaway in Daily Check-in', completed: false }
+    ],
+    dsaFocus: dedupeStrings([
+      ...template.dsaFocus.slice(0, 3),
+      'Big-O Basics',
+      'Recursion Fundamentals'
+    ]),
+    interviewQuestions: [
+      template.interviewQuestions[0],
+      `Walk through how you debug logic errors step-by-step for ${roleLabel} tasks.`,
+      `Explain the time and space complexity of a basic ${primaryDsa} solution.`
+    ].filter(Boolean),
+    projects: template.projects.map(p => ({
+      ...p,
+      stack: `${p.stack} · Guided Starter`,
+      outcome: `Starter milestone: ${p.outcome} Focus on readable code and basic test cases.`
+    }))
+  };
 }
 
 export async function getOrInitCareerGoal(account) {
@@ -126,26 +227,30 @@ export async function getOrInitCareerGoal(account) {
 
   if (!goal) {
     const template = CAREER_GOALS_CATALOG['software-engineer-intern'];
+    const profile = buildLevelProfile(template, 'beginner');
     goal = await saasStore.upsertLearningGoal(account._id, {
       targetRole: template.id,
       customRoleTitle: '',
       experienceLevel: 'beginner',
       skillAssessment: { completed: false, scores: {}, lastAssessedAt: null },
-      roadmapModules: buildInitialModules(template, 'beginner'),
-      weeklyObjectives: buildInitialObjectives(template),
+      roadmapModules: profile.modules,
+      weeklyObjectives: profile.objectives,
       weakTopics: [],
       practiceHistory: [],
-      projectRecommendations: template.projects
+      projectRecommendations: profile.projects
     });
   }
 
   const template = CAREER_GOALS_CATALOG[goal.targetRole] || CAREER_GOALS_CATALOG.custom;
+  const levelProfile = buildLevelProfile(template, goal.experienceLevel || 'beginner', goal.customRoleTitle || '');
   return {
     ...goal,
     roleTitle: goal.targetRole === 'custom' && goal.customRoleTitle ? goal.customRoleTitle : template.title,
-    roleSummary: template.summary,
-    dsaFocus: template.dsaFocus,
-    interviewQuestions: features.interviewPrepAdvanced ? template.interviewQuestions : template.interviewQuestions.slice(0, 1),
+    levelLabel: levelProfile.levelLabel,
+    roleSummary: levelProfile.roleSummary,
+    dsaFocus: levelProfile.dsaFocus,
+    projectRecommendations: levelProfile.projects,
+    interviewQuestions: features.interviewPrepAdvanced ? levelProfile.interviewQuestions : levelProfile.interviewQuestions.slice(0, 1),
     companyGoalModeAvailable: features.companyGoalMode,
     analyticsAvailable: features.learningAnalytics,
     disclaimer: DISCLAIMER_NOTE,
@@ -161,14 +266,16 @@ export async function updateCareerGoalSelection(account, { targetRole, customRol
   const validRole = CAREER_GOALS_CATALOG[targetRole] ? targetRole : 'custom';
   const validLevel = ['beginner', 'intermediate', 'advanced'].includes(experienceLevel) ? experienceLevel : 'beginner';
   const template = CAREER_GOALS_CATALOG[validRole];
+  const resolvedCustomTitle = validRole === 'custom' ? String(customRoleTitle || 'Custom Engineering Role').slice(0, 80) : '';
+  const levelProfile = buildLevelProfile(template, validLevel, resolvedCustomTitle);
 
   await saasStore.upsertLearningGoal(account._id, {
     targetRole: validRole,
-    customRoleTitle: validRole === 'custom' ? String(customRoleTitle || 'Custom Engineering Role').slice(0, 80) : '',
+    customRoleTitle: resolvedCustomTitle,
     experienceLevel: validLevel,
-    roadmapModules: buildInitialModules(template, validLevel),
-    weeklyObjectives: buildInitialObjectives(template),
-    projectRecommendations: template.projects
+    roadmapModules: levelProfile.modules,
+    weeklyObjectives: levelProfile.objectives,
+    projectRecommendations: levelProfile.projects
   });
 
   return getOrInitCareerGoal(account);
