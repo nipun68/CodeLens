@@ -91,6 +91,35 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
     return `${user[0]}${'*'.repeat(Math.max(1, user.length - 2))}${user[user.length - 1]}@${domain}`;
   }
 
+  function normalizeOtpPurpose(raw) {
+    return raw === 'login' ? 'login' : 'registration';
+  }
+
+  async function issueOtpChallenge({ email, name, purpose, smtpErrorMessage }) {
+    const otp = randomInt(100000, 1000000).toString();
+    const hashedOtp = hashSecret(otp);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    const resendCooldownUntil = new Date(Date.now() + 60 * 1000);
+
+    await saveOtpChallenge({
+      email,
+      hashedOtp,
+      purpose,
+      attempts: 0,
+      expiresAt,
+      resendCooldownUntil
+    });
+
+    const emailResult = await sendOtpEmail({ to: email, name, otp, purpose });
+    if (!emailResult.success && emailResult.mode === 'smtp') {
+      console.error(`[OTP Email Failed (${purpose})]: Could not deliver OTP to`, maskEmail(email), emailResult.error);
+      await deleteOtpChallenge(email, purpose);
+      fail(smtpErrorMessage, 502);
+    }
+
+    return emailResult;
+  }
+
   // ==========================================================================
   // 1. REGISTRATION & EMAIL OTP DISPATCH
   // ==========================================================================
@@ -139,28 +168,13 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         });
       }
 
-      // Generate cryptographically secure 6-digit OTP
-      const otp = randomInt(100000, 1000000).toString();
-      const hashedOtp = hashSecret(otp);
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-      const resendCooldownUntil = new Date(Date.now() + 60 * 1000); // 60 seconds
-
-      await saveOtpChallenge({
+      // Generate and dispatch 6-digit registration OTP
+      await issueOtpChallenge({
         email,
-        hashedOtp,
+        name,
         purpose: 'registration',
-        attempts: 0,
-        expiresAt,
-        resendCooldownUntil
+        smtpErrorMessage: 'Could not deliver verification email to this address. Please verify your email or SMTP configuration.'
       });
-
-      // Send verification email
-      const emailResult = await sendOtpEmail({ to: email, name, otp });
-      if (!emailResult.success && emailResult.mode === 'smtp') {
-        console.error('[Registration Email Failed]: Could not deliver OTP to', maskEmail(email), emailResult.error);
-        await deleteOtpChallenge(email, 'registration');
-        fail('Could not deliver verification email to this address. Please verify your email or SMTP configuration.', 502);
-      }
 
       // Establish session cookie so subsequent actions know the account context
       token(res, account._id);
@@ -168,6 +182,7 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
       res.status(200).json({
         ...(await publicAccount(account)),
         pendingVerification: true,
+        otpPurpose: 'registration',
         emailVerified: false,
         email,
         maskedEmail: maskEmail(email),
@@ -180,28 +195,29 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
   });
 
   // ==========================================================================
-  // 2. VERIFY EMAIL OTP
+  // 2. VERIFY EMAIL OTP (REGISTRATION OR LOGIN)
   // ==========================================================================
 
   router.post('/verify-otp', otpLimiter, async (req, res, next) => {
     try {
       const email = text(req.body.email, 'Email', 254).toLowerCase().trim();
       const otp = text(req.body.otp, 'Verification code', 10).trim();
+      const purpose = normalizeOtpPurpose(req.body.purpose);
 
-      const challenge = await getOtpChallenge(email, 'registration');
+      const challenge = await getOtpChallenge(email, purpose);
       if (!challenge) {
         fail('No active verification code found for this email. Please request a new code.', 400);
       }
 
       // Expiration check
       if (new Date() > new Date(challenge.expiresAt)) {
-        await deleteOtpChallenge(email, 'registration');
+        await deleteOtpChallenge(email, purpose);
         fail('Verification code has expired. Please request a new code.', 400);
       }
 
       // Max attempts check (max 5)
       if (challenge.attempts >= 5) {
-        await deleteOtpChallenge(email, 'registration');
+        await deleteOtpChallenge(email, purpose);
         fail('Too many failed verification attempts. This code has been invalidated. Please request a new code.', 429);
       }
 
@@ -212,14 +228,14 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         await updateOtpChallenge(challenge._id, { attempts: nextAttempts });
         const remaining = 5 - nextAttempts;
         if (remaining <= 0) {
-          await deleteOtpChallenge(email, 'registration');
+          await deleteOtpChallenge(email, purpose);
           fail('Too many failed attempts. This code has been invalidated. Please request a new code.', 429);
         }
         fail(`Invalid verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`, 400);
       }
 
       // Mark challenge invalidated immediately to prevent replay attacks
-      await deleteOtpChallenge(email, 'registration');
+      await deleteOtpChallenge(email, purpose);
 
       // Update account to verified
       const account = await findAccount('email', email);
@@ -227,9 +243,11 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
 
       let sendWelcome = false;
       const { account: updatedAccount } = await mutateAccount(account._id, a => {
-        a.emailVerified = true;
-        a.verifiedAt = new Date();
-        if (!a.welcomeSent) {
+        if (!a.emailVerified) {
+          a.emailVerified = true;
+          a.verifiedAt = new Date();
+        }
+        if (purpose === 'registration' && !a.welcomeSent) {
           sendWelcome = true;
           a.welcomeSent = true;
           a.welcomeSentAt = new Date();
@@ -253,8 +271,11 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         success: true,
         verified: true,
         emailVerified: true,
+        otpPurpose: purpose,
         account: await publicAccount(updatedAccount),
-        message: 'Email successfully verified. Welcome to CodeLens!'
+        message: purpose === 'login'
+          ? 'Sign-in verified. Welcome back to CodeLens!'
+          : 'Email successfully verified. Welcome to CodeLens!'
       });
     } catch (err) {
       next(err);
@@ -268,50 +289,33 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
   router.post('/resend-otp', otpLimiter, async (req, res, next) => {
     try {
       const email = text(req.body.email, 'Email', 254).toLowerCase().trim();
+      const purpose = normalizeOtpPurpose(req.body.purpose);
       const account = await findAccount('email', email);
       if (!account) {
         // Return generic success to avoid enumeration
-        return res.json({ success: true, message: 'If this email is pending verification, a new code was sent.', resendCooldown: 60 });
+        return res.json({ success: true, message: 'If an OTP challenge is active for this email, a new code was sent.', resendCooldown: 60 });
       }
 
-      if (account.emailVerified) {
+      if (purpose === 'registration' && account.emailVerified) {
         fail('This email address is already verified. Please sign in.', 400);
       }
 
-      const existingChallenge = await getOtpChallenge(email, 'registration');
+      const existingChallenge = await getOtpChallenge(email, purpose);
       if (existingChallenge && new Date() < new Date(existingChallenge.resendCooldownUntil)) {
         const remainingSec = Math.ceil((new Date(existingChallenge.resendCooldownUntil).getTime() - Date.now()) / 1000);
         fail(`Please wait ${remainingSec} second${remainingSec === 1 ? '' : 's'} before requesting another code.`, 429);
       }
 
-      // Generate new OTP & invalidate previous
-      const otp = randomInt(100000, 1000000).toString();
-      const hashedOtp = hashSecret(otp);
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-      const resendCooldownUntil = new Date(Date.now() + 60 * 1000);
-
-      await saveOtpChallenge({
+      await issueOtpChallenge({
         email,
-        hashedOtp,
-        purpose: 'registration',
-        attempts: 0,
-        expiresAt,
-        resendCooldownUntil
-      });
-
-      const sendResult = await sendOtpEmail({
-        to: email,
         name: account.state?.profile?.name || 'Learner',
-        otp
+        purpose,
+        smtpErrorMessage: 'Failed to deliver verification email. Please check your SMTP settings or try again.'
       });
-
-      if (!sendResult.success && sendResult.mode === 'smtp') {
-        console.error('[Resend OTP Email Failed]: Could not deliver OTP to', maskEmail(email), sendResult.error);
-        fail('Failed to deliver verification email. Please check your SMTP settings or try again.', 502);
-      }
 
       res.json({
         success: true,
+        otpPurpose: purpose,
         message: 'A new 6-digit verification code has been sent to your email.',
         resendCooldown: 60
       });
@@ -328,20 +332,37 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
     try {
       const email = text(req.body.email, 'Email', 254).toLowerCase().trim();
       const password = text(req.body.password, 'Password', 128);
+      const requireOtp = req.body.requireOtp === true;
       const account = await findAccount('email', email);
       if (!account?.password || !(await bcrypt.compare(password, account.password))) {
         fail('Email or password is incorrect.', 401);
       }
 
-      // Check if user has not yet verified email
-      if (account.emailVerified === false) {
-        token(res, account._id);
+      // Require OTP verification when account is unverified OR when 2-step login OTP is requested
+      if (account.emailVerified === false || requireOtp) {
+        const purpose = account.emailVerified === false ? 'registration' : 'login';
+        await issueOtpChallenge({
+          email,
+          name: account.state?.profile?.name || 'Learner',
+          purpose,
+          smtpErrorMessage: 'Could not deliver sign-in verification email. Please check your SMTP settings or try again.'
+        });
+
+        if (purpose === 'registration') {
+          token(res, account._id);
+        }
+
         return res.json({
-          ...(await publicAccount(account)),
+          ...(purpose === 'registration' ? await publicAccount(account) : {}),
           pendingVerification: true,
-          emailVerified: false,
+          otpPurpose: purpose,
+          emailVerified: account.emailVerified ?? false,
+          email,
           maskedEmail: maskEmail(email),
-          message: 'Please complete email verification to unlock all platform features.'
+          resendCooldown: 60,
+          message: purpose === 'login'
+            ? 'A 6-digit sign-in verification code has been sent to your email.'
+            : 'A 6-digit verification code has been sent to your email.'
         });
       }
 
@@ -528,31 +549,147 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
   });
 
   // ==========================================================================
-  // 9. GOOGLE OAUTH
+  // 9. OAUTH HELPERS & PROVIDER STATUS
   // ==========================================================================
 
-  router.get('/google', (req, res) => {
-    const clientId = process.env.GOOGLE_CLIENT_ID;
-    if (!clientId || !process.env.GOOGLE_CLIENT_SECRET) {
-      if (req.accepts('html')) {
-        return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent('Google OAuth is not configured. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to environment variables.')}`);
-      }
-      return res.status(503).json({
-        error: 'Google OAuth is not configured. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to environment variables.'
-      });
-    }
+  const isConfiguredValue = (val) => {
+    const v = String(val || '').trim();
+    return Boolean(v && !/^(your-|replace-this|changeme|placeholder)/i.test(v));
+  };
 
+  const getOAuthStatus = () => ({
+    google: isConfiguredValue(process.env.GOOGLE_CLIENT_ID) && isConfiguredValue(process.env.GOOGLE_CLIENT_SECRET),
+    github: isConfiguredValue(process.env.GITHUB_CLIENT_ID) && isConfiguredValue(process.env.GITHUB_CLIENT_SECRET),
+    linkedin: isConfiguredValue(process.env.LINKEDIN_CLIENT_ID) && isConfiguredValue(process.env.LINKEDIN_CLIENT_SECRET)
+  });
+
+  const oauthErrorRedirect = (res, message) => {
+    return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(message)}`);
+  };
+
+  const handleUnconfiguredOAuth = (req, res, _provider, message) => {
+    if (req.accepts('html')) {
+      return oauthErrorRedirect(res, message);
+    }
+    return res.status(503).json({ error: message });
+  };
+
+  const issueOAuthState = (res) => {
     const state = randomBytes(24).toString('hex');
     res.cookie('codelens_oauth_state', state, {
       httpOnly: true,
       secure: production,
       sameSite: 'lax',
-      maxAge: 10 * 60 * 1000
+      maxAge: 10 * 60 * 1000,
+      path: '/'
     });
+    return state;
+  };
 
+  const consumeOAuthState = (req, res) => {
+    const savedState = req.cookies?.codelens_oauth_state;
+    res.clearCookie('codelens_oauth_state', { path: '/' });
+    const incomingState = req.query?.state ? String(req.query.state) : '';
+    return Boolean(incomingState && savedState && incomingState === savedState);
+  };
+
+  const buildHandle = (raw, fallback) => {
+    const slug = String(raw || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+    return '@' + (slug || fallback);
+  };
+
+  const completeOAuthSignIn = async ({ req, res, provider, providerId, email, name, avatar, handle, oauthData }) => {
+    let account = await findAccountByOAuth(provider, providerId);
+    let isNew = false;
+
+    if (!account) {
+      account = await findAccount('email', email);
+      if (account) {
+        const mutated = await mutateAccount(account._id, a => {
+          if (!a.oauth) a.oauth = {};
+          a.oauth[provider] = oauthData;
+          a.emailVerified = true;
+          a.verifiedAt = a.verifiedAt || new Date();
+        });
+        account = mutated.account;
+      } else if (req.accountId) {
+        const current = await getAccount(req.accountId);
+        if (current && !current.email) {
+          isNew = true;
+          const mutated = await mutateAccount(current._id, a => {
+            a.email = email;
+            a.emailVerified = true;
+            a.verifiedAt = new Date();
+            a.welcomeSent = true;
+            a.welcomeSentAt = new Date();
+            if (!a.oauth) a.oauth = {};
+            a.oauth[provider] = oauthData;
+            if (!a.state) a.state = {};
+            if (!a.state.profile) a.state.profile = {};
+            if (!a.state.profile.name || a.state.profile.name === 'Alex Rivera') {
+              a.state.profile.name = name;
+            }
+            if (!a.state.profile.avatar && avatar) {
+              a.state.profile.avatar = avatar;
+            }
+            if (!a.state.profile.handle || a.state.profile.handle === '@alexbuilds') {
+              a.state.profile.handle = handle;
+            }
+          });
+          account = mutated.account;
+        }
+      }
+    }
+
+    if (!account) {
+      isNew = true;
+      account = await createAccount({
+        email,
+        emailVerified: true,
+        verifiedAt: new Date(),
+        welcomeSent: true,
+        welcomeSentAt: new Date(),
+        oauth: { [provider]: oauthData },
+        state: {
+          profile: {
+            name,
+            avatar,
+            handle
+          }
+        }
+      });
+    }
+
+    if (isNew) {
+      sendWelcomeEmail({ to: email, name, appUrl, force: true }).catch(() => {});
+    }
+
+    token(res, account._id);
+    return res.redirect(`${appUrl}/#workspace?authSuccess=oauth&provider=${encodeURIComponent(provider)}`);
+  };
+
+  router.get('/providers', (req, res) => {
+    res.json({ providers: getOAuthStatus() });
+  });
+
+  // ==========================================================================
+  // 10. GOOGLE OAUTH
+  // ==========================================================================
+
+  router.get('/google', (req, res) => {
+    if (!getOAuthStatus().google) {
+      return handleUnconfiguredOAuth(
+        req,
+        res,
+        'google',
+        'Google OAuth is not configured. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to environment variables.'
+      );
+    }
+
+    const state = issueOAuthState(res);
     const redirectUri = resolveOAuthCallbackUrl('google', 'GOOGLE_CALLBACK_URL');
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` + new URLSearchParams({
-      client_id: clientId,
+      client_id: process.env.GOOGLE_CLIENT_ID.trim(),
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'openid email profile',
@@ -566,15 +703,18 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
 
   router.get('/google/callback', async (req, res) => {
     try {
-      const { code, state, error } = req.query;
+      const { code, error, error_description: errorDescription } = req.query;
       if (error) {
-        return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(String(error))}`);
+        return oauthErrorRedirect(res, String(errorDescription || error));
       }
-
-      const savedState = req.cookies.codelens_oauth_state;
-      res.clearCookie('codelens_oauth_state');
-      if (!state || state !== savedState) {
-        return res.redirect(`${appUrl}/#landing?oauthError=Invalid%20OAuth%20state%20verification`);
+      if (!consumeOAuthState(req, res)) {
+        return oauthErrorRedirect(res, 'Invalid OAuth state verification');
+      }
+      if (!code) {
+        return oauthErrorRedirect(res, 'Google authorization code was not received');
+      }
+      if (!getOAuthStatus().google) {
+        return oauthErrorRedirect(res, 'Google OAuth is not configured.');
       }
 
       const redirectUri = resolveOAuthCallbackUrl('google', 'GOOGLE_CALLBACK_URL');
@@ -583,104 +723,70 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           code: String(code),
-          client_id: process.env.GOOGLE_CLIENT_ID,
-          client_secret: process.env.GOOGLE_CLIENT_SECRET,
+          client_id: process.env.GOOGLE_CLIENT_ID.trim(),
+          client_secret: process.env.GOOGLE_CLIENT_SECRET.trim(),
           redirect_uri: redirectUri,
           grant_type: 'authorization_code'
         })
       });
 
-      const tokenData = await tokenRes.json();
+      const tokenData = await tokenRes.json().catch(() => ({}));
       if (!tokenRes.ok || !tokenData.access_token) {
-        return res.redirect(`${appUrl}/#landing?oauthError=Google%20token%20exchange%20failed`);
+        return oauthErrorRedirect(res, tokenData.error_description || 'Google token exchange failed');
       }
 
       const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
         headers: { Authorization: `Bearer ${tokenData.access_token}` }
       });
+      if (!userRes.ok) {
+        return oauthErrorRedirect(res, 'Failed to fetch Google user profile');
+      }
       const googleUser = await userRes.json();
 
-      if (!googleUser.email || !googleUser.email_verified) {
-        return res.redirect(`${appUrl}/#landing?oauthError=Google%20email%20not%20verified`);
+      if (!googleUser.sub || !googleUser.email || !googleUser.email_verified) {
+        return oauthErrorRedirect(res, 'Google email not verified');
       }
 
       const email = googleUser.email.toLowerCase().trim();
-      const googleId = googleUser.sub;
+      const googleId = String(googleUser.sub);
       const name = googleUser.name || 'Google Learner';
       const picture = googleUser.picture || '';
 
-      let account = await findAccountByOAuth('google', googleId);
-      let isNew = false;
-
-      if (!account) {
-        // Check if existing verified account matches this email
-        account = await findAccount('email', email);
-        if (account) {
-          // Link Google identity to existing verified account
-          await mutateAccount(account._id, a => {
-            if (!a.oauth) a.oauth = {};
-            a.oauth.google = { id: googleId, email, linkedAt: new Date() };
-            a.emailVerified = true;
-          });
-        } else {
-          // Create new account
-          isNew = true;
-          account = await createAccount({
-            email,
-            emailVerified: true,
-            verifiedAt: new Date(),
-            welcomeSent: true,
-            welcomeSentAt: new Date(),
-            oauth: { google: { id: googleId, email, linkedAt: new Date() } },
-            state: {
-              profile: {
-                name,
-                avatar: picture,
-                handle: '@' + name.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'google_user'
-              }
-            }
-          });
-        }
-      }
-
-      if (isNew) {
-        sendWelcomeEmail({ to: email, name, appUrl, force: true }).catch(() => {});
-      }
-
-      token(res, account._id);
-      res.redirect(`${appUrl}/#workspace`);
+      return await completeOAuthSignIn({
+        req,
+        res,
+        provider: 'google',
+        providerId: googleId,
+        email,
+        name,
+        avatar: picture,
+        handle: buildHandle(name, 'google_user'),
+        oauthData: { id: googleId, email, linkedAt: new Date() }
+      });
     } catch (err) {
       console.error('[Google OAuth Callback Error]:', err);
-      res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(err.message)}`);
+      return oauthErrorRedirect(res, err.message);
     }
   });
 
   // ==========================================================================
-  // 10. GITHUB OAUTH
+  // 11. GITHUB OAUTH
   // ==========================================================================
 
   router.get('/github', (req, res) => {
-    const clientId = process.env.GITHUB_CLIENT_ID;
-    if (!clientId || !process.env.GITHUB_CLIENT_SECRET) {
-      if (req.accepts('html')) {
-        return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent('GitHub OAuth is not configured. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to environment variables.')}`);
-      }
-      return res.status(503).json({
-        error: 'GitHub OAuth is not configured. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to environment variables.'
-      });
+    if (!getOAuthStatus().github) {
+      return handleUnconfiguredOAuth(
+        req,
+        res,
+        'github',
+        'GitHub OAuth is not configured. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to environment variables.'
+      );
     }
 
-    const state = randomBytes(24).toString('hex');
-    res.cookie('codelens_oauth_state', state, {
-      httpOnly: true,
-      secure: production,
-      sameSite: 'lax',
-      maxAge: 10 * 60 * 1000
-    });
-
+    const state = issueOAuthState(res);
     const redirectUri = resolveOAuthCallbackUrl('github', 'GITHUB_CALLBACK_URL');
     const authUrl = `https://github.com/login/oauth/authorize?` + new URLSearchParams({
-      client_id: clientId,
+      client_id: process.env.GITHUB_CLIENT_ID.trim(),
       redirect_uri: redirectUri,
       scope: 'read:user user:email',
       state
@@ -691,17 +797,21 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
 
   router.get('/github/callback', async (req, res) => {
     try {
-      const { code, state, error } = req.query;
+      const { code, error, error_description: errorDescription } = req.query;
       if (error) {
-        return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(String(error))}`);
+        return oauthErrorRedirect(res, String(errorDescription || error));
+      }
+      if (!consumeOAuthState(req, res)) {
+        return oauthErrorRedirect(res, 'Invalid OAuth state verification');
+      }
+      if (!code) {
+        return oauthErrorRedirect(res, 'GitHub authorization code was not received');
+      }
+      if (!getOAuthStatus().github) {
+        return oauthErrorRedirect(res, 'GitHub OAuth is not configured.');
       }
 
-      const savedState = req.cookies.codelens_oauth_state;
-      res.clearCookie('codelens_oauth_state');
-      if (!state || state !== savedState) {
-        return res.redirect(`${appUrl}/#landing?oauthError=Invalid%20OAuth%20state%20verification`);
-      }
-
+      const redirectUri = resolveOAuthCallbackUrl('github', 'GITHUB_CALLBACK_URL');
       const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
         method: 'POST',
         headers: {
@@ -709,15 +819,16 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
           Accept: 'application/json'
         },
         body: JSON.stringify({
-          client_id: process.env.GITHUB_CLIENT_ID,
-          client_secret: process.env.GITHUB_CLIENT_SECRET,
-          code: String(code)
+          client_id: process.env.GITHUB_CLIENT_ID.trim(),
+          client_secret: process.env.GITHUB_CLIENT_SECRET.trim(),
+          code: String(code),
+          redirect_uri: redirectUri
         })
       });
 
-      const tokenData = await tokenRes.json();
-      if (!tokenData.access_token) {
-        return res.redirect(`${appUrl}/#landing?oauthError=GitHub%20token%20exchange%20failed`);
+      const tokenData = await tokenRes.json().catch(() => ({}));
+      if (!tokenRes.ok || !tokenData.access_token) {
+        return oauthErrorRedirect(res, tokenData.error_description || 'GitHub token exchange failed');
       }
 
       const headers = {
@@ -726,98 +837,71 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
       };
 
       const userRes = await fetch('https://api.github.com/user', { headers });
+      if (!userRes.ok) {
+        return oauthErrorRedirect(res, 'Failed to fetch GitHub user profile');
+      }
       const ghUser = await userRes.json();
+      if (!ghUser?.id) {
+        return oauthErrorRedirect(res, 'GitHub user ID not available');
+      }
       const githubId = String(ghUser.id);
 
       // Fetch verified email through GitHub emails API to properly handle private emails
-      let email = ghUser.email;
-      if (!email) {
-        const emailsRes = await fetch('https://api.github.com/user/emails', { headers });
-        if (emailsRes.ok) {
-          const emails = await emailsRes.json();
-          const primaryVerified = emails.find(e => e.primary && e.verified) || emails.find(e => e.verified);
-          if (primaryVerified) email = primaryVerified.email;
-        }
+      let email = null;
+      const emailsRes = await fetch('https://api.github.com/user/emails', { headers });
+      if (emailsRes.ok) {
+        const emails = await emailsRes.json();
+        const primaryVerified = emails.find(e => e.primary && e.verified) || emails.find(e => e.verified);
+        if (primaryVerified) email = primaryVerified.email;
+      }
+      if (!email && ghUser.email) {
+        email = ghUser.email;
       }
 
       if (!email) {
-        return res.redirect(`${appUrl}/#landing?oauthError=GitHub%20verified%20email%20not%20available`);
+        return oauthErrorRedirect(res, 'GitHub verified email not available');
       }
 
       email = email.toLowerCase().trim();
       const name = ghUser.name || ghUser.login || 'GitHub Coder';
       const avatar = ghUser.avatar_url || '';
 
-      let account = await findAccountByOAuth('github', githubId);
-      let isNew = false;
-
-      if (!account) {
-        account = await findAccount('email', email);
-        if (account) {
-          await mutateAccount(account._id, a => {
-            if (!a.oauth) a.oauth = {};
-            a.oauth.github = { id: githubId, username: ghUser.login, email, linkedAt: new Date() };
-            a.emailVerified = true;
-          });
-        } else {
-          isNew = true;
-          account = await createAccount({
-            email,
-            emailVerified: true,
-            verifiedAt: new Date(),
-            welcomeSent: true,
-            welcomeSentAt: new Date(),
-            oauth: { github: { id: githubId, username: ghUser.login, email, linkedAt: new Date() } },
-            state: {
-              profile: {
-                name,
-                avatar,
-                handle: '@' + (ghUser.login || 'coder').toLowerCase().slice(0, 20)
-              }
-            }
-          });
-        }
-      }
-
-      if (isNew) {
-        sendWelcomeEmail({ to: email, name, appUrl, force: true }).catch(() => {});
-      }
-
-      token(res, account._id);
-      res.redirect(`${appUrl}/#workspace`);
+      return await completeOAuthSignIn({
+        req,
+        res,
+        provider: 'github',
+        providerId: githubId,
+        email,
+        name,
+        avatar,
+        handle: buildHandle(ghUser.login || name, 'github_coder'),
+        oauthData: { id: githubId, username: ghUser.login, email, linkedAt: new Date() }
+      });
     } catch (err) {
       console.error('[GitHub OAuth Callback Error]:', err);
-      res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(err.message)}`);
+      return oauthErrorRedirect(res, err.message);
     }
   });
 
   // ==========================================================================
-  // 11. LINKEDIN OAUTH (OPENID CONNECT)
+  // 12. LINKEDIN OAUTH (OPENID CONNECT)
   // ==========================================================================
 
   router.get('/linkedin', (req, res) => {
-    const clientId = process.env.LINKEDIN_CLIENT_ID;
-    if (!clientId || !process.env.LINKEDIN_CLIENT_SECRET) {
-      if (req.accepts('html')) {
-        return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent('LinkedIn OAuth is not configured. Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET to environment variables.')}`);
-      }
-      return res.status(503).json({
-        error: 'LinkedIn OAuth is not configured. Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET to environment variables.'
-      });
+    if (!getOAuthStatus().linkedin) {
+      return handleUnconfiguredOAuth(
+        req,
+        res,
+        'linkedin',
+        'LinkedIn OAuth is not configured. Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET to environment variables.'
+      );
     }
 
-    const state = randomBytes(24).toString('hex');
-    res.cookie('codelens_oauth_state', state, {
-      httpOnly: true,
-      secure: production,
-      sameSite: 'lax',
-      maxAge: 10 * 60 * 1000
-    });
-
+    const state = issueOAuthState(res);
     const redirectUri = resolveOAuthCallbackUrl('linkedin', 'LINKEDIN_CALLBACK_URL');
     const authUrl = `https://www.linkedin.com/oauth/v2/authorization?` + new URLSearchParams({
       response_type: 'code',
-      client_id: clientId,
+      client_id: process.env.LINKEDIN_CLIENT_ID.trim(),
       redirect_uri: redirectUri,
       scope: 'openid profile email',
       state
@@ -828,15 +912,18 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
 
   router.get('/linkedin/callback', async (req, res) => {
     try {
-      const { code, state, error } = req.query;
+      const { code, error, error_description: errorDescription } = req.query;
       if (error) {
-        return res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(String(error))}`);
+        return oauthErrorRedirect(res, String(errorDescription || error));
       }
-
-      const savedState = req.cookies.codelens_oauth_state;
-      res.clearCookie('codelens_oauth_state');
-      if (!state || state !== savedState) {
-        return res.redirect(`${appUrl}/#landing?oauthError=Invalid%20OAuth%20state%20verification`);
+      if (!consumeOAuthState(req, res)) {
+        return oauthErrorRedirect(res, 'Invalid OAuth state verification');
+      }
+      if (!code) {
+        return oauthErrorRedirect(res, 'LinkedIn authorization code was not received');
+      }
+      if (!getOAuthStatus().linkedin) {
+        return oauthErrorRedirect(res, 'LinkedIn OAuth is not configured.');
       }
 
       const redirectUri = resolveOAuthCallbackUrl('linkedin', 'LINKEDIN_CALLBACK_URL');
@@ -846,72 +933,49 @@ export function createAuthRouter({ secret, production, appUrl, apiBaseUrl = appU
         body: new URLSearchParams({
           grant_type: 'authorization_code',
           code: String(code),
-          client_id: process.env.LINKEDIN_CLIENT_ID,
-          client_secret: process.env.LINKEDIN_CLIENT_SECRET,
+          client_id: process.env.LINKEDIN_CLIENT_ID.trim(),
+          client_secret: process.env.LINKEDIN_CLIENT_SECRET.trim(),
           redirect_uri: redirectUri
         })
       });
 
-      const tokenData = await tokenRes.json();
-      if (!tokenData.access_token) {
-        return res.redirect(`${appUrl}/#landing?oauthError=LinkedIn%20token%20exchange%20failed`);
+      const tokenData = await tokenRes.json().catch(() => ({}));
+      if (!tokenRes.ok || !tokenData.access_token) {
+        return oauthErrorRedirect(res, tokenData.error_description || 'LinkedIn token exchange failed');
       }
 
       // Fetch user profile via LinkedIn OpenID Connect UserInfo endpoint
       const userRes = await fetch('https://api.linkedin.com/v2/userinfo', {
         headers: { Authorization: `Bearer ${tokenData.access_token}` }
       });
+      if (!userRes.ok) {
+        return oauthErrorRedirect(res, 'Failed to fetch LinkedIn user profile');
+      }
       const lnUser = await userRes.json();
 
-      if (!lnUser.email) {
-        return res.redirect(`${appUrl}/#landing?oauthError=LinkedIn%20verified%20email%20not%20available`);
+      if (!lnUser.sub || !lnUser.email || lnUser.email_verified === false) {
+        return oauthErrorRedirect(res, 'LinkedIn verified email not available');
       }
 
       const email = lnUser.email.toLowerCase().trim();
-      const linkedinId = lnUser.sub;
+      const linkedinId = String(lnUser.sub);
       const name = lnUser.name || `${lnUser.given_name || ''} ${lnUser.family_name || ''}`.trim() || 'LinkedIn Learner';
       const picture = lnUser.picture || '';
 
-      let account = await findAccountByOAuth('linkedin', linkedinId);
-      let isNew = false;
-
-      if (!account) {
-        account = await findAccount('email', email);
-        if (account) {
-          await mutateAccount(account._id, a => {
-            if (!a.oauth) a.oauth = {};
-            a.oauth.linkedin = { id: linkedinId, email, linkedAt: new Date() };
-            a.emailVerified = true;
-          });
-        } else {
-          isNew = true;
-          account = await createAccount({
-            email,
-            emailVerified: true,
-            verifiedAt: new Date(),
-            welcomeSent: true,
-            welcomeSentAt: new Date(),
-            oauth: { linkedin: { id: linkedinId, email, linkedAt: new Date() } },
-            state: {
-              profile: {
-                name,
-                avatar: picture,
-                handle: '@' + name.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'linkedin_user'
-              }
-            }
-          });
-        }
-      }
-
-      if (isNew) {
-        sendWelcomeEmail({ to: email, name, appUrl, force: true }).catch(() => {});
-      }
-
-      token(res, account._id);
-      res.redirect(`${appUrl}/#workspace`);
+      return await completeOAuthSignIn({
+        req,
+        res,
+        provider: 'linkedin',
+        providerId: linkedinId,
+        email,
+        name,
+        avatar: picture,
+        handle: buildHandle(name, 'linkedin_user'),
+        oauthData: { id: linkedinId, email, linkedAt: new Date() }
+      });
     } catch (err) {
       console.error('[LinkedIn OAuth Callback Error]:', err);
-      res.redirect(`${appUrl}/#landing?oauthError=${encodeURIComponent(err.message)}`);
+      return oauthErrorRedirect(res, err.message);
     }
   });
 
