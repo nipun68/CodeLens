@@ -2,6 +2,10 @@ const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_AP
   ? import.meta.env.VITE_API_URL.replace(/\/+$/, '')
   : '';
 
+export function getOAuthUrl(provider) {
+  return `${API_BASE}/api/auth/${encodeURIComponent(provider)}`;
+}
+
 export async function api(path, options = {}) {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const response = await fetch(`${API_BASE}/api${cleanPath}`, {
