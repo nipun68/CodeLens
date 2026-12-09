@@ -8,6 +8,11 @@ import { getAiDiagnostics } from './aiConfig.js';
 import { getRagDiagnostics } from './ragConfig.js';
 import { getSpeechDiagnostics } from './speechConfig.js';
 
+function isRealEnvValue(val) {
+  const v = String(val || '').trim();
+  return Boolean(v && !/^(your-|replace-this|changeme|placeholder)/i.test(v));
+}
+
 export function getEnvironmentAudit(env = process.env) {
   const production = env.NODE_ENV === 'production';
   const billing = getBillingConfig(env);
@@ -29,9 +34,9 @@ export function getEnvironmentAudit(env = process.env) {
   );
 
   const oauth = {
-    google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
-    github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
-    linkedin: Boolean(env.LINKEDIN_CLIENT_ID && env.LINKEDIN_CLIENT_SECRET)
+    google: isRealEnvValue(env.GOOGLE_CLIENT_ID) && isRealEnvValue(env.GOOGLE_CLIENT_SECRET),
+    github: isRealEnvValue(env.GITHUB_CLIENT_ID) && isRealEnvValue(env.GITHUB_CLIENT_SECRET),
+    linkedin: isRealEnvValue(env.LINKEDIN_CLIENT_ID) && isRealEnvValue(env.LINKEDIN_CLIENT_SECRET)
   };
 
   const hasJudge0 = Boolean(String(env.JUDGE0_URL || '').trim());
