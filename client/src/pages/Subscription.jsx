@@ -9,7 +9,7 @@ import AiUsageIndicator from '../components/AiUsageIndicator.jsx';
 
 const faqs = [
   ['What’s included in the free plan?', 'Your own workspace, 10 code reviews per UTC day, 5 saved snippets, daily check-ins, Array interactive visualizer, Career Goal Mode basics, and your configured Free AI Mentor quota. No credit card needed.'],
-  ['How do CodeLens AI Mentor and XYZ work?', 'Both assistants run on the server using Azure AI Foundry when configured. XYZ is grounded in CodeLens documentation for product help, while AI Mentor explains code, Big-O complexity, and data structures without fabricating execution results.'],
+  ['How do CodeLens AI Mentor and LensAI work?', 'Both assistants run on the server using Azure AI Foundry when configured. LensAI is grounded in CodeLens documentation for product help, while AI Mentor explains code, Big-O complexity, and data structures without fabricating execution results.'],
   ['How do Razorpay payments and invoices work?', 'Checkout creates a server-priced INR order via the official Razorpay SDK and opens the secure Razorpay Checkout modal (supporting UPI, cards, and netbanking). Subscriptions unlock only after cryptographic HMAC-SHA256 verification and/or signed webhook confirmation, then issue a downloadable PDF invoice.'],
   ['Can I cancel whenever I want?', 'Yes. Paid subscriptions can be cancelled at period end in Plans & billing while preserving your existing snippets and progress through the remainder of your billing period.'],
   ['What happens to my data if I downgrade?', 'Your saved snippets and learning paths remain available. You can still export or delete snippets and complete existing lessons, but adding beyond free plan limits requires Pro or Pro Max.']
@@ -334,7 +334,7 @@ export default function Subscription({ account, setAccount, mutate, notify, setM
           <AiUsageIndicator
             quota={account.entitlements.aiQuota.mentor}
             plan={currentTier}
-            label="AI Mentor & XYZ"
+            label="AI Mentor & LensAI"
           />
           {account.entitlements?.usage?.codeReviewsToday && (
             <div className="demo-billing-note" style={{ marginTop: 0, justifyContent: 'space-between', padding: '10px 14px' }}>
@@ -385,10 +385,10 @@ export default function Subscription({ account, setAccount, mutate, notify, setM
           <ul className="feature-list">
             <CheckItem>{freePlan?.entitlements?.analysesPerDay ?? 10} code reviews per day</CheckItem>
             <CheckItem>{freePlan?.entitlements?.maxSnippets ?? 5} saved snippets</CheckItem>
-            <CheckItem>{freeMentorLimit} shared AI interactions ({freeMentorPeriod}, XYZ + AI Mentor)</CheckItem>
+            <CheckItem>{freeMentorLimit} shared AI interactions ({freeMentorPeriod}, LensAI + AI Mentor)</CheckItem>
             <CheckItem>Array interactive data-structure visualizer</CheckItem>
             <CheckItem>Basic code execution &amp; Career Goal Mode</CheckItem>
-            <CheckItem>4 learning paths &amp; XYZ Help Bot</CheckItem>
+            <CheckItem>4 learning paths &amp; LensAI Help Assistant</CheckItem>
           </ul>
           <span className="plan-footnote">No card. No countdown. Just you, building.</span>
         </section>
@@ -423,7 +423,7 @@ export default function Subscription({ account, setAccount, mutate, notify, setM
           <ul className="feature-list">
             <CheckItem>{proMonthlyPlan?.entitlements?.analysesPerDay ?? 100} code reviews per day</CheckItem>
             <CheckItem>Up to {proMonthlyPlan?.entitlements?.maxSnippets ?? 500} saved snippets</CheckItem>
-            <CheckItem>{proMentorLimit} shared AI interactions ({proMentorPeriod}, XYZ + AI Mentor)</CheckItem>
+            <CheckItem>{proMentorLimit} shared AI interactions ({proMentorPeriod}, LensAI + AI Mentor)</CheckItem>
             <CheckItem>Stack, Queue, Linked List, Heap, Tree &amp; Graph visualizers</CheckItem>
             <CheckItem>Call Stack &amp; Memory Allocation Visualizers + AI Code Optimization</CheckItem>
             <CheckItem>Up to {proMonthlyPlan?.entitlements?.maxCustomTopics ?? 30} custom learning paths</CheckItem>
