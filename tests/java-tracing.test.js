@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
-import { executeWithJudge0, prepareSourceForExecution, instrumentJavaSource } from '../server/execution.js';
-import { reconstructStateAtStep } from '../client/src/reconstruction.js';
+import { executeWithJudge0, prepareSourceForExecution, instrumentJavaSource } from '../CE2/execution.js';
+import { reconstructStateAtStep } from '../FE/src/reconstruction.js';
 
 test('Java Tracing: Source Preparation preserves exact line numbers and adds instrumentation', () => {
   const code = `public class Main {

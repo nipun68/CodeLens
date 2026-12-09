@@ -14,9 +14,9 @@ test('Subscription expiry reminder emails dispatch 3-5 days before ending and de
     await rm(dir, { recursive: true, force: true });
   });
 
-  const { connectStore, createAccount, saasStore } = await import('../server/models/index.js');
-  const { clearSentEmailLog, getSentEmailLog } = await import('../server/email.js');
-  const { processSubscriptionExpiryReminders } = await import('../server/services/subscriptionReminderService.js');
+  const { connectStore, createAccount, saasStore } = await import('../CE2/models/index.js');
+  const { clearSentEmailLog, getSentEmailLog } = await import('../CE2/email.js');
+  const { processSubscriptionExpiryReminders } = await import('../CE2/services/subscriptionReminderService.js');
 
   await connectStore();
   clearSentEmailLog();

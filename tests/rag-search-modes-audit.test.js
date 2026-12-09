@@ -1,10 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { retrieveGroundedKnowledge, auditRagIndex } from '../server/services/rag/index.js';
-import { retrieveKnowledgeChunks } from '../server/services/rag/rag.retrieval.service.js';
-import { clearRagClientCache } from '../server/services/rag/rag.client.js';
-import { redactSensitivePii, sanitizeAiOutput, sanitizeUserPromptInput, extractCompletionText } from '../server/services/aiService.js';
-import { scrubTelemetryEnvelope } from '../server/services/telemetryService.js';
+import { retrieveGroundedKnowledge, auditRagIndex } from '../CE2/services/rag/index.js';
+import { retrieveKnowledgeChunks } from '../CE2/services/rag/rag.retrieval.service.js';
+import { clearRagClientCache } from '../CE2/services/rag/rag.client.js';
+import { redactSensitivePii, sanitizeAiOutput, sanitizeUserPromptInput, extractCompletionText } from '../CE2/services/aiService.js';
+import { scrubTelemetryEnvelope } from '../CE2/services/telemetryService.js';
 import { runRagEvaluation } from '../scripts/evaluate-rag.js';
 
 function makeRagEnv(overrides = {}) {

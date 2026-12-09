@@ -10,16 +10,16 @@ import { createInterface } from 'node:readline';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { createApiRouter } from '../server/routes/index.js';
-import { extractSession, secret } from '../server/middleware/authMiddleware.js';
-import { centralizedErrorHandler } from '../server/middleware/errorMiddleware.js';
-import { AccountModel, connectStore, saasModels, saasStore } from '../server/models/index.js';
-import { InterviewSession } from '../server/models/interviewModels.js';
-import { difficulties, interviewTopics, selectQuestions } from '../server/services/interviewQuestions.js';
-import { getOrInitCareerGoal } from '../server/services/careerGoalService.js';
-import { AIService } from '../server/services/aiService.js';
-import { interviewInference } from '../server/services/interviewAssessment.js';
-import { reserveSharedAiQuotaSlot, finalizeSharedAiQuotaSlot } from '../server/services/aiQuotaService.js';
+import { createApiRouter } from '../CE2/routes/index.js';
+import { extractSession, secret } from '../CE2/middleware/authMiddleware.js';
+import { centralizedErrorHandler } from '../CE2/middleware/errorMiddleware.js';
+import { AccountModel, connectStore, saasModels, saasStore } from '../CE2/models/index.js';
+import { InterviewSession } from '../CE2/models/interviewModels.js';
+import { difficulties, interviewTopics, selectQuestions } from '../CE2/services/interviewQuestions.js';
+import { getOrInitCareerGoal } from '../CE2/services/careerGoalService.js';
+import { AIService } from '../CE2/services/aiService.js';
+import { interviewInference } from '../CE2/services/interviewAssessment.js';
+import { reserveSharedAiQuotaSlot, finalizeSharedAiQuotaSlot } from '../CE2/services/aiQuotaService.js';
 
 test('question bank covers every advertised difficulty and topic with a valid answer key', () => {
   for (const difficulty of difficulties) {

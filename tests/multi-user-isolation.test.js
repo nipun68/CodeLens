@@ -82,7 +82,7 @@ test('Multi-User Free Usage Quota Isolation, Auth Entitlements, Concurrency & Se
   };
 
   const start = () => new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let logs = '';
     const timer = setTimeout(() => reject(new Error(`Server boot timed out: ${logs}`)), 20000);
     server.stdout.on('data', d => {

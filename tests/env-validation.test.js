@@ -2,8 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import http from 'node:http';
-import { getEnvironmentAudit, validateStartupEnv } from '../server/config/envValidation.js';
-import { createAuthRouter } from '../server/auth.js';
+import { getEnvironmentAudit, validateStartupEnv } from '../CE2/config/envValidation.js';
+import { createAuthRouter } from '../CE2/auth.js';
 
 describe('Environment Validation, Secret Safety & Dynamic URL Resolution', () => {
   it('validates production environment requirements without false positives or leaked secrets', () => {

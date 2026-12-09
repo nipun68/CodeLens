@@ -5,13 +5,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { createAccount, mutateAccount, getAccount, saasStore } from '../server/models/index.js';
-import { connectStore } from '../server/store.js';
-import { runWorkspaceAiAssist } from '../server/services/aiAssistantService.js';
-import { buildEntitlementSummary } from '../server/services/entitlementService.js';
-import { traceJavaScriptCode } from '../client/src/tracer.js';
-import { reconstructStateAtStep } from '../client/src/reconstruction.js';
-import { analyzeAlgorithmExecution } from '../client/src/algorithmIntelligence.js';
+import { createAccount, mutateAccount, getAccount, saasStore } from '../CE2/models/index.js';
+import { connectStore } from '../CE2/store.js';
+import { runWorkspaceAiAssist } from '../CE2/services/aiAssistantService.js';
+import { buildEntitlementSummary } from '../CE2/services/entitlementService.js';
+import { traceJavaScriptCode } from '../FE/src/tracer.js';
+import { reconstructStateAtStep } from '../FE/src/reconstruction.js';
+import { analyzeAlgorithmExecution } from '../FE/src/algorithmIntelligence.js';
 
 function createMockAiService(replyPayload) {
   return {
@@ -247,7 +247,7 @@ const out = compute(4);`;
       RAG_ENABLED: 'false'
     };
 
-    const server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     await new Promise((resolve, reject) => {
       let logs = '';
       const t = setTimeout(() => reject(new Error(`Server boot timed out: ${logs}`)), 20000);

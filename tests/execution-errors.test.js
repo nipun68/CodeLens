@@ -4,9 +4,9 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { traceJavaScriptCode, runJavaScriptCode, validateJavaScriptSyntax } from '../client/src/tracer.js';
-import { executeWithJudge0, parseExecutionDiagnostic } from '../server/execution.js';
-import { analyzeComplexity } from '../client/src/complexityAnalyzer.js';
+import { traceJavaScriptCode, runJavaScriptCode, validateJavaScriptSyntax } from '../FE/src/tracer.js';
+import { executeWithJudge0, parseExecutionDiagnostic } from '../CE2/execution.js';
+import { analyzeComplexity } from '../FE/src/complexityAnalyzer.js';
 
 // ============================================================================
 // TEST A: Java Syntax / Compilation Error on Line 15 (20-line source)

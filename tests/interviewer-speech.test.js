@@ -10,17 +10,17 @@ import { createInterface } from 'node:readline';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { createApiRouter } from '../server/routes/index.js';
-import { extractSession, secret } from '../server/middleware/authMiddleware.js';
-import { centralizedErrorHandler } from '../server/middleware/errorMiddleware.js';
-import { AccountModel, connectStore, saasModels, saasStore } from '../server/models/index.js';
-import { getEnvironmentAudit } from '../server/config/envValidation.js';
-import { getSpeechConfig, getSpeechDiagnostics } from '../server/config/speechConfig.js';
-import { sanitizeAiOutput } from '../server/services/aiService.js';
-import { redactTelemetryValue } from '../server/services/telemetryService.js';
-import { AzureSpeechProvider, INTERVIEW_VOICES } from '../server/services/speechProvider.js';
-import { clearSpeechCaches } from '../server/services/interviewSpeechService.js';
-import { VoiceSessionController } from '../client/src/utils/interviewVoice.js';
+import { createApiRouter } from '../CE2/routes/index.js';
+import { extractSession, secret } from '../CE2/middleware/authMiddleware.js';
+import { centralizedErrorHandler } from '../CE2/middleware/errorMiddleware.js';
+import { AccountModel, connectStore, saasModels, saasStore } from '../CE2/models/index.js';
+import { getEnvironmentAudit } from '../CE2/config/envValidation.js';
+import { getSpeechConfig, getSpeechDiagnostics } from '../CE2/config/speechConfig.js';
+import { sanitizeAiOutput } from '../CE2/services/aiService.js';
+import { redactTelemetryValue } from '../CE2/services/telemetryService.js';
+import { AzureSpeechProvider, INTERVIEW_VOICES } from '../CE2/services/speechProvider.js';
+import { clearSpeechCaches } from '../CE2/services/interviewSpeechService.js';
+import { VoiceSessionController } from '../FE/src/utils/interviewVoice.js';
 
 test('speech config, diagnostics, and secret scrubbers never expose AZURE_SPEECH_KEY', async () => {
   const secretKey = 'super-secret-azure-speech-key-123456';

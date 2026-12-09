@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
-import { executeWithJudge0, prepareSourceForExecution, instrumentJavaSource } from '../server/execution.js';
+import { executeWithJudge0, prepareSourceForExecution, instrumentJavaSource } from '../CE2/execution.js';
 import {
   reconstructStateAtStep,
   normalizeTreeModel,
@@ -9,14 +9,14 @@ import {
   normalizeLinkedListModel,
   normalizeHeapModel,
   createEmptyTrace
-} from '../client/src/reconstruction.js';
+} from '../FE/src/reconstruction.js';
 import {
   traceTreeDemo,
   traceGraphDemo,
   traceHeapDemo,
   traceLinkedListDemo,
   traceJavaScriptCode
-} from '../client/src/tracer.js';
+} from '../FE/src/tracer.js';
 
 // ============================================================================
 // 1. JAVA INORDER-TRAVERSAL TEST (EXACT USER STANDALONE CODE)

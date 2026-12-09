@@ -10,19 +10,19 @@ import { createInterface } from 'node:readline';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { createApiRouter } from '../server/routes/index.js';
-import { extractSession, secret } from '../server/middleware/authMiddleware.js';
-import { centralizedErrorHandler } from '../server/middleware/errorMiddleware.js';
-import { AccountModel, connectStore, saasModels, saasStore } from '../server/models/index.js';
-import { InterviewSession } from '../server/models/interviewModels.js';
-import { AIService } from '../server/services/aiService.js';
+import { createApiRouter } from '../CE2/routes/index.js';
+import { extractSession, secret } from '../CE2/middleware/authMiddleware.js';
+import { centralizedErrorHandler } from '../CE2/middleware/errorMiddleware.js';
+import { AccountModel, connectStore, saasModels, saasStore } from '../CE2/models/index.js';
+import { InterviewSession } from '../CE2/models/interviewModels.js';
+import { AIService } from '../CE2/services/aiService.js';
 import {
   codingLanguages,
   getCodingProblemById,
   publicCodingProblem,
   selectCodingProblem,
   validateCodingProblemBank
-} from '../server/services/interviewCodingProblems.js';
+} from '../CE2/services/interviewCodingProblems.js';
 
 test('coding problem bank is valid, supports all 4 languages, and hides private tests in public view', () => {
   assert.equal(validateCodingProblemBank(), true);
@@ -327,7 +327,7 @@ test('coding assessments in adaptive interviews: real MongoDB, mocked Judge0 & F
 
 if (process.env.CODELENS_LIVE_JUDGE0 === '1') {
   test('live Judge0 verification: executes real Python, JavaScript, Java and C++ coding solutions', async () => {
-    const { runPublicCodingTests, runPrivateCodingTests } = await import('../server/services/interviewCodingService.js');
+    const { runPublicCodingTests, runPrivateCodingTests } = await import('../CE2/services/interviewCodingService.js');
     const problem = getCodingProblemById('alg-valid-parens-v1');
     const solutions = {
       python: `import sys\ns = sys.stdin.read().strip()\nst = []\npairs = {')':'(', ']':'[', '}':'{'}\nok = True\nfor ch in s:\n    if ch in '([{': st.append(ch)\n    elif not st or st.pop() != pairs[ch]: ok = False; break\nprint('true' if ok and not st else 'false')\n`,

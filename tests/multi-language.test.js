@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeWithJudge0 } from '../server/execution.js';
+import { executeWithJudge0 } from '../CE2/execution.js';
 
 // Use configured Judge0 URL from environment, or public Judge0 CE
 const JUDGE0_URL = process.env.JUDGE0_URL || 'https://ce.judge0.com/';

@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeWithJudge0, prepareSourceForExecution } from '../server/execution.js';
-import { extractTraceFromOutput, normalizeTraceEvents, reconstructStateAtStep, createEmptyTrace } from '../client/src/reconstruction.js';
-import { traceQueueDemo, traceStackDemo, traceJavaScriptCode } from '../client/src/tracer.js';
+import { executeWithJudge0, prepareSourceForExecution } from '../CE2/execution.js';
+import { extractTraceFromOutput, normalizeTraceEvents, reconstructStateAtStep, createEmptyTrace } from '../FE/src/reconstruction.js';
+import { traceQueueDemo, traceStackDemo, traceJavaScriptCode } from '../FE/src/tracer.js';
 
 test('Wire Protocol: extractTraceFromOutput cleanly separates trace JSON from stdout', () => {
   const sampleStdout = `Hello World

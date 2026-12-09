@@ -27,7 +27,7 @@ test('Email OTP Verification, Resend Cooldowns, Security Rate Limits & Welcome E
   };
 
   const start = () => new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     const timeout = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
     server.stdout.on('data', data => {

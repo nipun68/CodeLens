@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'dotenv/config';
-import { executeWithJudge0, prepareSourceForExecution } from '../server/execution.js';
+import { executeWithJudge0, prepareSourceForExecution } from '../CE2/execution.js';
 
 test('Execution Contract: Normalizes executionId, duration, runtime version, and error categories', async () => {
   const fetchMock = async (url, options) => {

@@ -8,22 +8,22 @@ import http from 'node:http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
-import { connectStore, createAccount, saasStore } from '../server/models/index.js';
+import { connectStore, createAccount, saasStore } from '../CE2/models/index.js';
 import {
   computeTaxBreakdown,
   issueInvoiceForVerifiedPayment,
   issueCreditNoteForRefund,
   getAuthorizedInvoicePdf
-} from '../server/services/invoiceService.js';
+} from '../CE2/services/invoiceService.js';
 import {
   buildInvoiceEmailContent,
   sendInvoiceConfirmationEmail,
   resendInvoiceEmail,
   retryPendingInvoiceEmails
-} from '../server/services/emailDeliveryService.js';
-import { renderInvoicePdfBuffer } from '../server/services/pdfInvoiceService.js';
-import { createBillingRouter } from '../server/routes/billingRoutes.js';
-import { secret as authSecret, extractSession } from '../server/middleware/authMiddleware.js';
+} from '../CE2/services/emailDeliveryService.js';
+import { renderInvoicePdfBuffer } from '../CE2/services/pdfInvoiceService.js';
+import { createBillingRouter } from '../CE2/routes/billingRoutes.js';
+import { secret as authSecret, extractSession } from '../CE2/middleware/authMiddleware.js';
 
 function countPdfPages(pdfBuffer) {
   const raw = pdfBuffer.toString('latin1');

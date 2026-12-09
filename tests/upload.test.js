@@ -27,7 +27,7 @@ test('Direct Profile Photo Upload, Security Validation & Robust Password Policy'
   };
 
   const start = () => new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     const timeout = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
     server.stdout.on('data', data => {
@@ -213,7 +213,7 @@ test('Direct Profile Photo Upload, Security Validation & Robust Password Policy'
   });
 
   await t.test('10. Path traversal in avatar serving is blocked', async () => {
-    const res = await client.request('/uploads/avatars/../../server/index.js', 'GET');
+    const res = await client.request('/uploads/avatars/../../CE2/index.js', 'GET');
     assert.ok(res.status === 400 || res.status === 404, `Expected 400/404 but got ${res.status}`);
   });
 

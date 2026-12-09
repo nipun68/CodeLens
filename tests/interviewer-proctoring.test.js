@@ -10,14 +10,14 @@ import { createInterface } from 'node:readline';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { createApiRouter } from '../server/routes/index.js';
-import { extractSession, secret } from '../server/middleware/authMiddleware.js';
-import { centralizedErrorHandler } from '../server/middleware/errorMiddleware.js';
-import { AccountModel, connectStore, saasModels, saasStore } from '../server/models/index.js';
-import { InterviewSession } from '../server/models/interviewModels.js';
-import { AIService } from '../server/services/aiService.js';
-import { validateStartProctoring } from '../server/services/interviewProctoringService.js';
-import { ProctoringController } from '../client/src/utils/interviewProctoring.js';
+import { createApiRouter } from '../CE2/routes/index.js';
+import { extractSession, secret } from '../CE2/middleware/authMiddleware.js';
+import { centralizedErrorHandler } from '../CE2/middleware/errorMiddleware.js';
+import { AccountModel, connectStore, saasModels, saasStore } from '../CE2/models/index.js';
+import { InterviewSession } from '../CE2/models/interviewModels.js';
+import { AIService } from '../CE2/services/aiService.js';
+import { validateStartProctoring } from '../CE2/services/interviewProctoringService.js';
+import { ProctoringController } from '../FE/src/utils/interviewProctoring.js';
 
 function createFakeTrack() {
   return {

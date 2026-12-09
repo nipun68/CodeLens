@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeWithJudge0 } from '../server/execution.js';
+import { executeWithJudge0 } from '../CE2/execution.js';
 
 test('Judge0 adapter submits real source with bounded resource settings and normalizes result fields', async () => {
   const requests = [];

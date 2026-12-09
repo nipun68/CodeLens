@@ -12,15 +12,15 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import PDFDocument from 'pdfkit';
-import { createApiRouter } from '../server/routes/index.js';
-import { extractSession, secret } from '../server/middleware/authMiddleware.js';
-import { centralizedErrorHandler } from '../server/middleware/errorMiddleware.js';
-import { AccountModel, connectStore, saasModels, saasStore } from '../server/models/index.js';
-import { InterviewSession, ResumeProfile } from '../server/models/interviewModels.js';
-import { AIService } from '../server/services/aiService.js';
-import { INTERVIEW_TYPE_IDS } from '../server/services/interviewTypes.js';
-import { parseResumeBuffer, redactResumePii } from '../server/services/resumeParserService.js';
-import { extractJdSummary } from '../server/services/interviewBlueprintService.js';
+import { createApiRouter } from '../CE2/routes/index.js';
+import { extractSession, secret } from '../CE2/middleware/authMiddleware.js';
+import { centralizedErrorHandler } from '../CE2/middleware/errorMiddleware.js';
+import { AccountModel, connectStore, saasModels, saasStore } from '../CE2/models/index.js';
+import { InterviewSession, ResumeProfile } from '../CE2/models/interviewModels.js';
+import { AIService } from '../CE2/services/aiService.js';
+import { INTERVIEW_TYPE_IDS } from '../CE2/services/interviewTypes.js';
+import { parseResumeBuffer, redactResumePii } from '../CE2/services/resumeParserService.js';
+import { extractJdSummary } from '../CE2/services/interviewBlueprintService.js';
 
 function crc32(buf) {
   let c = 0xffffffff;

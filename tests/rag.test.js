@@ -7,17 +7,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 
-import { getRagConfig, validateRagConfig, getRagDiagnostics } from '../server/config/ragConfig.js';
-import { clearRagClientCache } from '../server/services/rag/rag.client.js';
-import { generateQueryEmbedding, clearEmbeddingCache } from '../server/services/rag/rag.embedding.service.js';
-import { buildCompactRagContext } from '../server/services/rag/rag.context.service.js';
-import { extractPublicCitations, validateAnswerCitations } from '../server/services/rag/rag.citation.service.js';
-import { retrieveGroundedKnowledge, checkRagHealth, getRagStatusSnapshot } from '../server/services/rag/index.js';
-import { AIService, redactSensitivePii, extractCompletionText } from '../server/services/aiService.js';
+import { getRagConfig, validateRagConfig, getRagDiagnostics } from '../CE2/config/ragConfig.js';
+import { clearRagClientCache } from '../CE2/services/rag/rag.client.js';
+import { generateQueryEmbedding, clearEmbeddingCache } from '../CE2/services/rag/rag.embedding.service.js';
+import { buildCompactRagContext } from '../CE2/services/rag/rag.context.service.js';
+import { extractPublicCitations, validateAnswerCitations } from '../CE2/services/rag/rag.citation.service.js';
+import { retrieveGroundedKnowledge, checkRagHealth, getRagStatusSnapshot } from '../CE2/services/rag/index.js';
+import { AIService, redactSensitivePii, extractCompletionText } from '../CE2/services/aiService.js';
 import { runRagEvaluation } from '../scripts/evaluate-rag.js';
-import { chatWithXyz, chatWithMentor } from '../server/services/aiAssistantService.js';
-import { TelemetryService, scrubTelemetryEnvelope } from '../server/services/telemetryService.js';
-import { createAccount, saasStore } from '../server/models/index.js';
+import { chatWithXyz, chatWithMentor } from '../CE2/services/aiAssistantService.js';
+import { TelemetryService, scrubTelemetryEnvelope } from '../CE2/services/telemetryService.js';
+import { createAccount, saasStore } from '../CE2/models/index.js';
 
 function makeVector(seed = 0.01, dims = 1536) {
   return Array.from({ length: dims }, (_, i) => Number((seed + (i % 7) * 0.001).toFixed(5)));
@@ -432,7 +432,7 @@ test('HTTP E2E: /api/rag/status, /api/rag/health, /api/rag/search auth & cross-u
   };
 
   await new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     const timer = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 25000);
     server.stdout.on('data', d => {

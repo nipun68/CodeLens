@@ -7,11 +7,11 @@ import {
   extractCompletionText,
   validateAndNormalizeAiMessages,
   buildSanitizedRequestPreview
-} from '../server/services/aiService.js';
-import { resolveEmbeddingEndpointUrl } from '../server/services/rag/rag.client.js';
-import { TelemetryService, scrubTelemetryEnvelope } from '../server/services/telemetryService.js';
-import { retrieveXyzKnowledge } from '../server/services/xyzKnowledgeService.js';
-import { buildStructuredCodeContext } from '../server/services/aiAssistantService.js';
+} from '../CE2/services/aiService.js';
+import { resolveEmbeddingEndpointUrl } from '../CE2/services/rag/rag.client.js';
+import { TelemetryService, scrubTelemetryEnvelope } from '../CE2/services/telemetryService.js';
+import { retrieveXyzKnowledge } from '../CE2/services/xyzKnowledgeService.js';
+import { buildStructuredCodeContext } from '../CE2/services/aiAssistantService.js';
 
 const validEnv = {
   AI_ENABLED: 'true',

@@ -15,7 +15,7 @@ test('End-to-end API workflows, persistence, plan limits, and account isolation'
   let server;
   const env = { ...process.env, PORT: String(port), MONGODB_URI: '', JWT_SECRET: 'test-secret-only-for-isolated-api-tests', NODE_ENV: 'test', DATA_FILE: path.join(directory, 'state.json'), DEMO_BILLING: 'true', RAZORPAY_ENABLED: 'false', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', STRIPE_SECRET_KEY: '', APP_URL: `http://localhost:${port}`, JUDGE0_URL: '' };
   const start = () => new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = ''; const timeout = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
     server.stdout.on('data', data => { log += data; if (log.includes('DevPulse API:')) { clearTimeout(timeout); resolve(); } });
     server.stderr.on('data', data => { log += data; });

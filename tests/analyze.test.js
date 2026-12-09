@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeCode } from '../server/analyze.js';
-import { initialState, sampleCode, streak } from '../server/seed.js';
+import { analyzeCode } from '../CE2/analyze.js';
+import { initialState, sampleCode, streak } from '../CE2/seed.js';
 
 test('JavaScript sample finds the collection mismatch and proposes a guarded fix', () => {
   const result = analyzeCode(sampleCode, 'javascript');

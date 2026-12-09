@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeComplexity } from '../client/src/complexityAnalyzer.js';
+import { analyzeComplexity } from '../FE/src/complexityAnalyzer.js';
 
 test('Complexity Analyzer: JavaScript nested loops produce justified O(n²) finding', () => {
   const code = `let arr = [5, 2, 9, 1];

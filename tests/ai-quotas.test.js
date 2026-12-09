@@ -5,20 +5,20 @@ import net from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { connectStore, createAccount, mutateAccount, saasStore } from '../server/models/index.js';
-import { AIService } from '../server/services/aiService.js';
-import { chatWithMentor, chatWithXyz, getUserConversation } from '../server/services/aiAssistantService.js';
+import { connectStore, createAccount, mutateAccount, saasStore } from '../CE2/models/index.js';
+import { AIService } from '../CE2/services/aiService.js';
+import { chatWithMentor, chatWithXyz, getUserConversation } from '../CE2/services/aiAssistantService.js';
 import {
   getAiQuotaStatus,
   getQuotaPeriodWindow,
   buildEntitlementSummary
-} from '../server/services/entitlementService.js';
+} from '../CE2/services/entitlementService.js';
 import {
   getSharedAiQuotaStatus,
   reserveSharedAiQuotaSlot,
   finalizeSharedAiQuotaSlot
-} from '../server/services/aiQuotaService.js';
-import { getOrInitCareerGoal, submitSkillAssessment } from '../server/services/careerGoalService.js';
+} from '../CE2/services/aiQuotaService.js';
+import { getOrInitCareerGoal, submitSkillAssessment } from '../CE2/services/careerGoalService.js';
 
 test('Shared AI Quotas, Switching XYZ/Mentor, Concurrency, Provider Failure, Period Expiry & Pro/Pro Max', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'codelens-ai-quota-'));
@@ -230,7 +230,7 @@ test('Shared AI Quotas, Switching XYZ/Mentor, Concurrency, Provider Failure, Per
   assert.equal(getQuotaPeriodWindow('lifetime').resetAt, null);
 
   // 12. Career Goal Mode assessment & weak topics + level adaptation
-  const { updateCareerGoalSelection } = await import('../server/services/careerGoalService.js');
+  const { updateCareerGoalSelection } = await import('../CE2/services/careerGoalService.js');
   const beginnerGoal = await getOrInitCareerGoal(freeUser);
   assert.equal(beginnerGoal.experienceLevel, 'beginner');
   assert.match(beginnerGoal.roleSummary, /Beginner track/i);
@@ -287,7 +287,7 @@ test('AI HTTP routes enforce authentication, input validation, health diagnostic
   };
 
   await new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     const timer = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
     server.stdout.on('data', d => {

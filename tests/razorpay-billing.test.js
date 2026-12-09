@@ -6,18 +6,18 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { connectStore, createAccount, saasStore, getAccount } from '../server/models/index.js';
-import { getBillingConfig, validateRazorpayConfig, assertRazorpayConfig } from '../server/config/billingConfig.js';
-import { SUBSCRIPTION_PLANS, convertRupeesToPaise, convertPaiseToRupees, getPlansConfig } from '../server/config/plans.js';
-import { validateStartupEnv } from '../server/config/envValidation.js';
+import { connectStore, createAccount, saasStore, getAccount } from '../CE2/models/index.js';
+import { getBillingConfig, validateRazorpayConfig, assertRazorpayConfig } from '../CE2/config/billingConfig.js';
+import { SUBSCRIPTION_PLANS, convertRupeesToPaise, convertPaiseToRupees, getPlansConfig } from '../CE2/config/plans.js';
+import { validateStartupEnv } from '../CE2/config/envValidation.js';
 import {
   createRazorpayOrder,
   verifyRazorpayCheckoutPayment,
   processRazorpayWebhook,
   getAuthorizedOrder,
   cancelRazorpayOrder
-} from '../server/services/billingService.js';
-import { buildEntitlementSummary } from '../server/services/entitlementService.js';
+} from '../CE2/services/billingService.js';
+import { buildEntitlementSummary } from '../CE2/services/entitlementService.js';
 
 function signRazorpayCheckout(orderId, paymentId, keySecret) {
   return crypto.createHmac('sha256', keySecret).update(`${orderId}|${paymentId}`).digest('hex');
@@ -484,7 +484,7 @@ test('Razorpay HTTP Endpoints, Webhook Signature/Idempotency, Config Validation 
   };
 
   const start = () => new Promise((resolve, reject) => {
-    server = spawn(process.execPath, ['server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(process.execPath, ['CE2/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     const timeout = setTimeout(() => reject(new Error(`Server startup timed out: ${log}`)), 15000);
     server.stdout.on('data', d => {
