@@ -6,6 +6,7 @@ import {
 import { api } from '../api.js';
 import { Button, PageHeading } from '../components.jsx';
 import AiUsageIndicator from '../components/AiUsageIndicator.jsx';
+import { getEditorSettings, insertTabIndentation } from '../utils/editorSettings.js';
 
 const MENTOR_MODES = [
   { id: 'general', label: 'General Mentor', pro: false },
@@ -276,6 +277,12 @@ export default function AiMentor({ account, setAccount, navigate, notify, initia
                 rows={5}
                 value={code}
                 onChange={e => setCode(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key !== 'Tab') return;
+                  e.preventDefault();
+                  insertTabIndentation(e.target, code, setCode, getEditorSettings().tabSize);
+                }}
+                style={{ fontFamily: 'var(--mono)', fontSize: 'var(--editor-font-size, 13px)', tabSize: 'var(--editor-tab-size, 2)' }}
                 placeholder="Paste code to explain, debug, or analyze complexity…"
                 aria-label="Source code for AI Mentor"
               />
