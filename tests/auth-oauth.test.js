@@ -136,4 +136,15 @@ test('OAuth Providers (Google, GitHub, LinkedIn), State Security & Missing Crede
     assert.ok(location);
     assert.match(location, /oauthError=/);
   });
+
+  await t.test('6. /api/auth/providers reports boolean readiness without exposing secrets', async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/auth/providers`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.providers, {
+      google: true,
+      github: true,
+      linkedin: false
+    });
+  });
 });
