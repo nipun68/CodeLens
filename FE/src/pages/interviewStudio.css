@@ -59,8 +59,8 @@ body.interview-room-fs .page-container > * { animation: none !important; transfo
 .interview-example pre, .interview-test-results pre, .interview-diag { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-family: var(--mono); font-size: .85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .interview-editor-label { font-size: .85rem; font-weight: 600; }
 .interview-editor { display: grid; grid-template-columns: 44px minmax(0, 1fr); border: 1px solid var(--line); border-radius: var(--dp-radius-panel); overflow: hidden; background: var(--surface); }
-.interview-editor-gutter { display: flex; flex-direction: column; padding: 12px 8px; border-right: 1px solid var(--line); background: var(--surface-soft); color: var(--muted); font-family: var(--mono); font-size: .88rem; line-height: 1.55; text-align: right; user-select: none; overflow: hidden; }
-.interview-editor textarea { border: 0; padding: 12px; font-family: var(--mono); font-size: .88rem; line-height: 1.55; background: transparent; color: inherit; resize: vertical; outline: none; min-height: 280px; }
+.interview-editor-gutter { display: flex; flex-direction: column; padding: 12px 8px; border-right: 1px solid var(--line); background: var(--surface-soft); color: var(--muted); font-family: var(--mono); font-size: var(--editor-font-size, 13px); line-height: var(--editor-line-height, 24px); text-align: right; user-select: none; overflow: hidden; }
+.interview-editor textarea { border: 0; padding: 12px; font-family: var(--mono); font-size: var(--editor-font-size, 13px); line-height: var(--editor-line-height, 24px); tab-size: var(--editor-tab-size, 2); background: transparent; color: inherit; resize: vertical; outline: none; min-height: 280px; }
 .interview-test-list, .interview-submissions { list-style: none; padding: 0; margin: 10px 0 0; }
 .interview-test-list li, .interview-submissions li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .interview-test-list li.passed svg { color: var(--green); }

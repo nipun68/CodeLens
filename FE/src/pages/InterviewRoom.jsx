@@ -5,6 +5,7 @@ import { Button, Field, ProgressBar } from '../components.jsx';
 import { listAudioInputDevices, unlockBrowserAudio, VoiceSessionController } from '../utils/interviewVoice.js';
 import { ProctoringController } from '../utils/interviewProctoring.js';
 import { MonitoringReportSection, ProctorMonitorStrip } from '../components/InterviewProctoring.jsx';
+import { getEditorSettings, insertTabIndentation } from '../utils/editorSettings.js';
 
 export const label = value => String(value || '').replaceAll('-', ' ').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const notes = [
@@ -158,11 +159,7 @@ function CodingWorkspace({ question, busy, exhausted, runCode, submit, onEditorP
   function handleKeyDown(e) {
     if (e.key !== 'Tab') return;
     e.preventDefault();
-    const el = e.target;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    updateSource(source.slice(0, start) + '  ' + source.slice(end));
-    requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = start + 2; });
+    insertTabIndentation(e.target, source, updateSource, getEditorSettings().tabSize);
   }
 
   async function handleRun() {
