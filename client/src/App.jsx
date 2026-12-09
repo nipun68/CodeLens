@@ -6,7 +6,7 @@ import {
   Command, ShieldCheck, LayoutGrid, Binary, Settings, KeyRound, Shield, Lock, RotateCcw,
   Upload, Camera, Trash2, Check, Bot, Briefcase, MessagesSquare
 } from 'lucide-react';
-import { api } from './api.js';
+import { api, getOAuthUrl } from './api.js';
 import { Avatar, Brand, Button, Field, Modal, ProgressBar, GoogleIcon, GithubIcon, LinkedinIcon } from './components.jsx';
 import Workspace from './pages/Workspace.jsx';
 import Templates from './pages/Templates.jsx';
@@ -146,32 +146,55 @@ export default function App() {
     return () => window.removeEventListener('keydown', key);
   }, []);
 
-  // Handle URL query parameters (resetToken, oauthError, authSuccess, billing)
+  // Handle URL query parameters in both location.search and location.hash (resetToken, oauthError, authSuccess, billing)
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const resetToken = params.get('resetToken');
-    const oauthError = params.get('oauthError');
-    const authSuccess = params.get('authSuccess');
-    const billingStatus = params.get('billing');
+    const [hashRoutePart, hashQueryPart = ''] = location.hash.split('?');
+    const searchParams = new URLSearchParams(location.search);
+    const hashParams = new URLSearchParams(hashQueryPart);
+    const getParam = key => searchParams.get(key) ?? hashParams.get(key);
+
+    const resetToken = getParam('resetToken');
+    const oauthError = getParam('oauthError');
+    const authSuccess = getParam('authSuccess');
+    const oauthProvider = getParam('provider');
+    const billingStatus = getParam('billing');
+
+    const cleanUrl = (fallbackHash = '#workspace') => {
+      ['resetToken', 'oauthError', 'authSuccess', 'provider', 'billing'].forEach(k => {
+        searchParams.delete(k);
+        hashParams.delete(k);
+      });
+      const nextSearch = searchParams.toString();
+      const nextHashBase = hashRoutePart || fallbackHash;
+      const nextHashQuery = hashParams.toString();
+      const nextUrl = location.pathname
+        + (nextSearch ? `?${nextSearch}` : '')
+        + nextHashBase
+        + (nextHashQuery ? `?${nextHashQuery}` : '');
+      history.replaceState({}, '', nextUrl);
+    };
 
     if (resetToken) {
       setResetState({ token: resetToken });
-      history.replaceState({}, '', location.pathname + (location.hash || '#workspace'));
+      cleanUrl('#reset-password');
     }
 
     if (oauthError) {
-      notify(decodeURIComponent(oauthError), 'error');
-      history.replaceState({}, '', location.pathname + (location.hash || '#workspace'));
+      notify(oauthError, 'error');
+      cleanUrl('#landing');
     }
 
     if (authSuccess === 'oauth') {
-      notify('Signed in successfully with your social account!');
+      const providerLabels = { google: 'Google', github: 'GitHub', linkedin: 'LinkedIn' };
+      const label = providerLabels[oauthProvider] || 'your social account';
+      notify(`Signed in successfully with ${label}!`);
       refresh().catch(() => {});
-      history.replaceState({}, '', location.pathname + (location.hash || '#workspace'));
+      cleanUrl('#workspace');
+      setPage(route());
     }
 
     if (billingStatus && account) {
-      history.replaceState({}, '', location.pathname + location.hash);
+      cleanUrl(hashRoutePart || '#workspace');
       if (billingStatus === 'cancelled') notify('Checkout cancelled. Your current plan has not changed.', 'info');
       if (billingStatus === 'success') {
         notify('Checkout completed. Confirming your subscription…', 'info');
@@ -290,16 +313,19 @@ export default function App() {
           <OtpVerificationModal
             email={otpState.email}
             maskedEmail={otpState.maskedEmail}
+            purpose={otpState.purpose || 'registration'}
             onClose={() => setOtpState(null)}
             onSuccess={acc => {
+              const wasLogin = otpState.purpose === 'login';
               setOtpState(null);
               setAccount(acc);
-              notify('Email verified successfully! Welcome to CodeLens.');
+              notify(wasLogin ? 'Signed in successfully! Welcome back.' : 'Email verified successfully! Welcome to CodeLens.');
               navigate('workspace');
             }}
             onChangeEmail={() => {
+              const wasLogin = otpState.purpose === 'login';
               setOtpState(null);
-              setAuthMode('register');
+              setAuthMode(wasLogin ? 'login' : 'register');
               setModal('auth');
             }}
             notify={notify}
@@ -360,15 +386,18 @@ export default function App() {
           <OtpVerificationModal
             email={otpState.email}
             maskedEmail={otpState.maskedEmail}
+            purpose={otpState.purpose || 'registration'}
             onClose={() => setOtpState(null)}
             onSuccess={acc => {
+              const wasLogin = otpState.purpose === 'login';
               setOtpState(null);
               setAccount(acc);
-              notify('Email verified successfully!');
+              notify(wasLogin ? 'Signed in successfully!' : 'Email verified successfully!');
             }}
             onChangeEmail={() => {
+              const wasLogin = otpState.purpose === 'login';
               setOtpState(null);
-              setAuthMode('register');
+              setAuthMode(wasLogin ? 'login' : 'register');
               setModal('auth');
             }}
             notify={notify}
@@ -629,15 +658,18 @@ export default function App() {
         <OtpVerificationModal
           email={otpState.email}
           maskedEmail={otpState.maskedEmail}
+          purpose={otpState.purpose || 'registration'}
           onClose={() => setOtpState(null)}
           onSuccess={acc => {
+            const wasLogin = otpState.purpose === 'login';
             setOtpState(null);
             setAccount(acc);
-            notify('Email verified successfully! Welcome to CodeLens.');
+            notify(wasLogin ? 'Signed in successfully! Welcome back.' : 'Email verified successfully! Welcome to CodeLens.');
           }}
           onChangeEmail={() => {
+            const wasLogin = otpState.purpose === 'login';
             setOtpState(null);
-            setAuthMode('register');
+            setAuthMode(wasLogin ? 'login' : 'register');
             setModal('auth');
           }}
           notify={notify}
@@ -893,6 +925,24 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
   const [recoverySent, setRecoverySent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [oauthProviders, setOauthProviders] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    api('/auth/providers')
+      .then(res => {
+        if (active && res?.providers) setOauthProviders(res.providers);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const handleOAuthClick = (e, provider, label, envPrefix) => {
+    if (oauthProviders && oauthProviders[provider] === false) {
+      e.preventDefault();
+      setError(`${label} OAuth is not configured yet. Add ${envPrefix}_CLIENT_ID and ${envPrefix}_CLIENT_SECRET to .env and restart the server.`);
+    }
+  };
 
   const hasMismatch = mode === 'register' && form.confirmPassword.length > 0 && form.password !== form.confirmPassword;
   const isMatched = mode === 'register' && form.confirmPassword.length > 0 && form.password === form.confirmPassword;
@@ -920,7 +970,11 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
         const res = await api('/auth/register', { method: 'POST', body: form });
         if (res.pendingVerification) {
           if (onOpenOtp) {
-            onOpenOtp({ email: form.email.trim().toLowerCase(), maskedEmail: res.maskedEmail || form.email });
+            onOpenOtp({
+              email: form.email.trim().toLowerCase(),
+              maskedEmail: res.maskedEmail || form.email,
+              purpose: res.otpPurpose || 'registration'
+            });
           }
           onClose();
           notify(res.message || 'Verification code sent to your email.');
@@ -932,14 +986,18 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
       } else {
         const res = await api('/auth/login', {
           method: 'POST',
-          body: { email: form.email, password: form.password }
+          body: { email: form.email, password: form.password, requireOtp: true }
         });
         if (res.requiresEmailVerification || res.pendingVerification) {
           if (onOpenOtp) {
-            onOpenOtp({ email: form.email.trim().toLowerCase(), maskedEmail: res.maskedEmail || form.email });
+            onOpenOtp({
+              email: form.email.trim().toLowerCase(),
+              maskedEmail: res.maskedEmail || form.email,
+              purpose: res.otpPurpose || 'login'
+            });
           }
           onClose();
-          notify('Please verify your email address to continue.', 'info');
+          notify(res.message || 'A 6-digit verification code has been sent to your email.', 'info');
           return;
         }
         setAccount(res);
@@ -1178,15 +1236,30 @@ function AuthModal({ setAccount, onClose, notify, initialMode = 'register', onSu
               <span>OR CONTINUE WITH</span>
             </div>
             <div className="social-buttons-grid">
-              <a href="/api/auth/google" className="social-auth-btn-compact" title="Continue with Google">
+              <a
+                href={getOAuthUrl('google')}
+                onClick={e => handleOAuthClick(e, 'google', 'Google', 'GOOGLE')}
+                className="social-auth-btn-compact"
+                title="Continue with Google"
+              >
                 <GoogleIcon size={17} />
                 <span>Google</span>
               </a>
-              <a href="/api/auth/github" className="social-auth-btn-compact" title="Continue with GitHub">
+              <a
+                href={getOAuthUrl('github')}
+                onClick={e => handleOAuthClick(e, 'github', 'GitHub', 'GITHUB')}
+                className="social-auth-btn-compact"
+                title="Continue with GitHub"
+              >
                 <GithubIcon size={17} />
                 <span>GitHub</span>
               </a>
-              <a href="/api/auth/linkedin" className="social-auth-btn-compact" title="Continue with LinkedIn">
+              <a
+                href={getOAuthUrl('linkedin')}
+                onClick={e => handleOAuthClick(e, 'linkedin', 'LinkedIn', 'LINKEDIN')}
+                className="social-auth-btn-compact"
+                title="Continue with LinkedIn"
+              >
                 <LinkedinIcon size={17} />
                 <span>LinkedIn</span>
               </a>
