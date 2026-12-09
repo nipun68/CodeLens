@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Crown, Sparkles, Check, ArrowRight, ShieldCheck, CreditCard, Zap,
-  ChevronDown, Heart, FlaskConical, RefreshCw, LockKeyhole, Download, FileText, Mail, Eye
+  ChevronDown, Heart, FlaskConical, RefreshCw, LockKeyhole, Download, Mail, Eye
 } from 'lucide-react';
 import { api } from '../api.js';
-import { Button, CheckItem, Modal, PageHeading } from '../components.jsx';
+import { Brand, Button, CheckItem, Modal, PageHeading } from '../components.jsx';
 import AiUsageIndicator from '../components/AiUsageIndicator.jsx';
 
 const faqs = [
@@ -488,7 +488,9 @@ export default function Subscription({ account, setAccount, mutate, notify, setM
             <span className="eyebrow">BILLING HISTORY</span>
             <h2>Invoices &amp; receipts.</h2>
           </div>
-          <FileText size={20} />
+          <div className="billing-history-brand">
+            <Brand />
+          </div>
         </div>
         {loadingInvoices ? (
           <p className="muted">Loading billing history…</p>
@@ -620,6 +622,13 @@ export default function Subscription({ account, setAccount, mutate, notify, setM
           onClose={() => setPreviewInvoice(null)}
         >
           <div className="invoice-preview-modal">
+            <div className="invoice-brand-bar">
+              <Brand />
+              <div className="invoice-brand-meta">
+                <span className={`invoice-status-pill status-${String(previewInvoice.status || '').toLowerCase()}`}>{previewInvoice.status}</span>
+                <code>{previewInvoice.invoiceNumber}</code>
+              </div>
+            </div>
             <div className="invoice-preview-grid">
               <div>
                 <span className="section-label">BILLED TO</span>
