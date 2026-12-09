@@ -1,8 +1,8 @@
 import React from 'react';
-import { Code2, ArrowLeft, Home, Terminal, Sparkles, Binary, Moon, Sun } from 'lucide-react';
+import { Code2, ArrowLeft, Home, Terminal, Sparkles, Binary } from 'lucide-react';
 import { Brand, Button } from '../components.jsx';
 
-export default function NotFound({ theme, setTheme, onNavigate, account }) {
+export default function NotFound({ onNavigate, account }) {
   const isGuestOrAuthed = account && !account.isGuest;
 
   return (
@@ -16,17 +16,7 @@ export default function NotFound({ theme, setTheme, onNavigate, account }) {
           <Brand />
         </button>
 
-        <div className="not-found-header-actions">
-          {setTheme && (
-            <button
-              className="icon-btn"
-              onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')}
-              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-            >
-              {theme === 'light' ? <Moon size={20} /> : <Sun size={20} />}
-            </button>
-          )}
-        </div>
+        <div className="not-found-header-actions" />
       </header>
 
       <main className="not-found-content">
