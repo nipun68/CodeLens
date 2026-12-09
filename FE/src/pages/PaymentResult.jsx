@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, AlertCircle, Download, RefreshCw, ArrowLeft, ShieldAlert, Mail } from 'lucide-react';
 import { api } from '../api.js';
-import { Button, PageHeading } from '../components.jsx';
+import { Brand, Button, PageHeading } from '../components.jsx';
 
 function formatMoney(amountMinor, currency = 'INR') {
   const value = Number(amountMinor || 0) / 100;
@@ -218,6 +218,10 @@ export default function PaymentResult({ account, notify, navigate, refresh }) {
 
           {status === 'SUCCESS' && (
             <div className="payment-verified-box">
+              <div className="invoice-brand-bar">
+                <Brand />
+                {invoice && <span className="invoice-status-pill">{invoice.status || 'PAID'}</span>}
+              </div>
               <p><strong>Payment verified! Your subscription is now active.</strong> Your immutable billing document has been issued.</p>
               {invoice && (
                 <div className="payment-invoice-row">
