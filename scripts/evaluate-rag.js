@@ -7,12 +7,12 @@
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { retrieveGroundedKnowledge } from '../server/services/rag/index.js';
-import { AIService } from '../server/services/aiService.js';
-import { chatWithXyz, chatWithMentor } from '../server/services/aiAssistantService.js';
-import { TelemetryService } from '../server/services/telemetryService.js';
-import { createAccount, saasStore } from '../server/models/index.js';
-import { getRagConfig } from '../server/config/ragConfig.js';
+import { retrieveGroundedKnowledge } from '../CE2/services/rag/index.js';
+import { AIService } from '../CE2/services/aiService.js';
+import { chatWithXyz, chatWithMentor } from '../CE2/services/aiAssistantService.js';
+import { TelemetryService } from '../CE2/services/telemetryService.js';
+import { createAccount, saasStore } from '../CE2/models/index.js';
+import { getRagConfig } from '../CE2/config/ragConfig.js';
 
 const DATASET_PATH = path.resolve('tests/fixtures/rag-eval-dataset.json');
 const OUTPUT_PATH = path.resolve('docs/evaluation/rag-eval-results.json');

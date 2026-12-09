@@ -1,1 +1,1 @@
-web: node server/index.js
+web: node CE2/index.js

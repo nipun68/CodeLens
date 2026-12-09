@@ -119,11 +119,16 @@ Use HTTPS (production cookies are secure), install production Stripe configurati
 
 ## Architecture (MVC) & Project Structure
 
-CodeLens adheres to a clear **Model-View-Controller (MVC)** design pattern:
+CodeLens is organized into three evaluation folders (`CE1/`, `CE2/`, `FE/`) with a clear **Model-View-Controller (MVC)** backend in `CE2/`:
 
 ```text
-client/ (Frontend Client Application)
-  ├── package.json        Client-specific scripts and dependencies
+CE1/ (First Continuous Evaluation — Vanilla HTML, CSS, JavaScript + Storage API)
+  ├── package.json        CE1 scripts and Express dependency
+  ├── server.js           Express JSON-file storage API (/api/snippets, /api/checkins)
+  └── public/             Static HTML, CSS, and vanilla JS frontend (index.html, styles.css, app.js)
+
+FE/ (React Frontend Project)
+  ├── package.json        Frontend scripts and dependencies
   ├── vite.config.js      Vite bundler configuration
   ├── index.html          Single-page application entry point
   ├── public/             Static assets and icons
@@ -134,21 +139,21 @@ client/ (Frontend Client Application)
       ├── styles.css      Comprehensive responsive styling system
       └── api.js          Centralized API client supporting VITE_API_URL and cookies
 
-server/ (Model, Controller, Route, Service, Middleware Layers)
+CE2/ (Backend MVC Project — Model, Controller, Route, Service, Middleware Layers)
   ├── index.js            Express entry point, security headers, graceful shutdown
   ├── models/             [M] MongoDB / Mongoose data models (Account, OtpChallenge, PasswordReset)
   ├── controllers/        [C] HTTP request handlers & validation logic
   │   ├── healthController.js       System health and DB connectivity
   │   ├── workspaceController.js    Session, profile, check-ins, focus, learning paths
-  │   ├── snippetController.js      Snippet creation & deletion
+  │   ├── snippetController.js      Snippet creation, rename & deletion
   │   ├── executionController.js    Judge0 execution & container tracing
   │   ├── analyzeController.js      AST static analysis & quota enforcement
-  │   └── billingController.js      Stripe checkout, portal, and webhooks
+  │   └── billingController.js      Razorpay/Stripe checkout, portal, and webhooks
   ├── routes/             [R] URL-to-Controller route mappings
   │   ├── healthRoutes.js, workspaceRoutes.js, snippetRoutes.js,
   │   ├── executionRoutes.js, analyzeRoutes.js, billingRoutes.js, index.js
   ├── services/           [S] Business logic & external service integrations
-  │   ├── emailService.js, executionService.js, analyzeService.js
+  │   ├── emailService.js, executionService.js, analyzeService.js, subscriptionReminderService.js
   ├── middleware/         [Middleware] Security, authentication, and error handling
   │   ├── authMiddleware.js         JWT session extraction & auth gates
   │   ├── securityMiddleware.js     CORS, Helmet headers & rate limiters

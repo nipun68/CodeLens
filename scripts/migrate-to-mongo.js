@@ -6,7 +6,7 @@ import {
   Account,
   OtpChallenge,
   PasswordReset
-} from '../server/store.js';
+} from '../CE2/store.js';
 import {
   UserSubscription,
   SubscriptionPlan,
@@ -18,7 +18,7 @@ import {
   InvoiceRecord,
   EmailDeliveryLog,
   LearningGoal
-} from '../server/models/saasModels.js';
+} from '../CE2/models/saasModels.js';
 
 async function migrate() {
   console.log('=== CODELENS MONGODB DATA MIGRATION ===');

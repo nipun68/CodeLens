@@ -22,7 +22,7 @@ export default defineConfig({
     { name: 'mobile', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
   ],
   webServer: [
-    { command: 'node server/index.js', url: `http://localhost:${apiPort}/api/health`, env: { PORT: String(apiPort), APP_URL: baseURL, NODE_ENV: 'test', MONGODB_URI: '', DATA_FILE: path.resolve(`test-results/browser-data-${Date.now()}.json`), JWT_SECRET: 'browser-test-isolated-stable-session-secret', DEMO_BILLING: 'true', STRIPE_SECRET_KEY: '' }, reuseExistingServer: false },
-    { command: `npx vite client --host 127.0.0.1 --port ${uiPort} --strictPort`, url: baseURL, env: { API_PORT: String(apiPort) }, reuseExistingServer: false },
+    { command: 'node CE2/index.js', url: `http://localhost:${apiPort}/api/health`, env: { PORT: String(apiPort), APP_URL: baseURL, NODE_ENV: 'test', MONGODB_URI: '', DATA_FILE: path.resolve(`test-results/browser-data-${Date.now()}.json`), JWT_SECRET: 'browser-test-isolated-stable-session-secret', DEMO_BILLING: 'true', STRIPE_SECRET_KEY: '' }, reuseExistingServer: false },
+    { command: `npx vite FE --host 127.0.0.1 --port ${uiPort} --strictPort`, url: baseURL, env: { API_PORT: String(apiPort) }, reuseExistingServer: false },
   ],
 });

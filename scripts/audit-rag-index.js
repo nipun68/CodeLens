@@ -5,7 +5,7 @@
  *   node scripts/audit-rag-index.js
  */
 import dotenv from 'dotenv';
-import { auditRagIndex } from '../server/services/rag/index.js';
+import { auditRagIndex } from '../CE2/services/rag/index.js';
 
 dotenv.config();
 
